@@ -8,6 +8,7 @@ import { GoogleButton } from '../components/GoogleButton.jsx';
 import { LanguageToggle } from '../components/LanguageToggle.jsx';
 import { LogoMark } from '../components/Logo.jsx';
 import { useI18n } from '../i18n/index.jsx';
+import { accountErrorMessage } from '../lib/accountErrors.js';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -53,7 +54,9 @@ export function LoginPage({ initialMode = 'signin' }) {
         await loginWithGoogle(credential);
         navigate(destination, { replace: true });
       } catch (error) {
-        setFormError(localize(error.message || 'Google sign-in failed. Try your email and password instead.'));
+        setFormError(
+          localize(accountErrorMessage(error, 'Google sign-in failed. Try your email and password instead.')),
+        );
       } finally {
         setGoogleBusy(false);
       }
@@ -246,6 +249,11 @@ export function LoginPage({ initialMode = 'signin' }) {
           <p className="auth-trust">
             <LockKeyhole size={15} aria-hidden="true" />
             {t('Your account details stay private. Photos use temporary storage.')}
+          </p>
+          <p className="auth-privacy-row">
+            <Link className="link-btn" to="/privacy">
+              {t('Privacy notice')}
+            </Link>
           </p>
         </div>
       </section>

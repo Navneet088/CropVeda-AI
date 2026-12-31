@@ -2,6 +2,42 @@
 
 Newest first.
 
+## 2026-12-31 — Security audit remediation (F-01..F-11)
+
+Full defect matrix, controls and residual risks: [`docs/SECURITY.md`](docs/SECURITY.md).
+
+### Added
+
+- **Account controls (F-01, F-06):** `POST /api/me/password` (verifies current password, registration password policy, rotates CSRF, signs out other sessions), `POST /api/me/link-google` (authenticated, same email, unused Google subject), `DELETE /api/me/link-google` (requires a password; 409 `LAST_SIGN_IN_METHOD`), `GET /api/me/export` (JSON attachment, `no-store`), `DELETE /api/me` (typed `DELETE` + password; cascades analyses/scans/weather/sessions/usage counters and cache files). Settings now has **Sign-in & security** and **Data & privacy** cards; public bilingual **`/privacy`** notice linked from footer, login and Settings; `web/src/lib/accountErrors.js` + `web/src/i18n/hi/security.js`.
+- **Persistent abuse/cost controls (F-07):** `usage_counters` table in `schema.sql`, `services/usage.js`, middleware `budget.js` (daily per-user/global budgets for AI, voice, weather, Mandi; login-failure throttle) and `concurrency.js` (CPU-heavy jobs; 503 `SERVER_BUSY` + `Retry-After`). Env: `*_USER_DAILY_LIMIT`, `*_GLOBAL_DAILY_LIMIT`, `EXPENSIVE_CONCURRENCY`, `SESSION_IDLE_DAYS`, `SESSION_ABSOLUTE_DAYS`, `LOGIN_FAILURE_LIMIT`, `LOGIN_FAILURE_WINDOW_MINUTES`, `ML_TORCH_THREADS`.
+- **DB hardening (F-04, F-08):** `DATABASE_CA_CERT` required in production for remote databases, `sslmode=disable/allow/prefer` rejected; `ADMIN_DATABASE_URL` for `npm run db:setup`; least-privilege `cropveda_app` role (DML on the seven app tables only, no DDL/`BYPASSRLS`, statement timeout) used by local `.env` and Vercel production. Role SQL in `docs/DATABASE.md`.
+- **Model/image/report hardening (F-09, F-10):** `models/checksums.sha256` + `backend/inference/model_integrity.py` verify SHA-256, manifest membership and path containment before load; all `.pth` loads use `weights_only=True`; `backend/inference/image_safety.py` sets a 25M pixel cap, disables `ImageMath.eval`/`lambda_eval`/`unsafe_eval`, and all loaders + sidecar use `load_rgb_image`; `report_generator.py` escapes dynamic `Paragraph` text and strips control chars; sidecar `/health` returns `{ok:true}` + `no-store`.
+- **Tests/CI (F-11):** `server/test/security.test.js`, `tests/test_security_hardening.py`, new `config.test.js` TLS cases, `.github/workflows/security.yml` (lint, i18n, build, npm audit, pytest), `docs/SECURITY.md`.
+
+### Changed
+
+- **CSRF (F-02):** signed-in requests must use the session-bound `X-CSRF-Token`; signed-out visitors receive a stateless HMAC token (`v1.<exp>.<nonce>.<sig>`, 2 h, keyed by `SESSION_SECRET`) from `/api/auth/session` with no session row or cookie. Account/session/API limiters added.
+- **Google sign-in (F-01):** unauthenticated Google sign-in never auto-links a password account — returns 409 `GOOGLE_LINK_REQUIRED`; link only from Settings. `publicUser` adds `googleLinked`/`hasPassword`.
+- **Sessions (F-03):** absolute 30-day lifetime in addition to the 7-day rolling idle window.
+- **Public surface (F-05):** `/api/health` returns only `{ ok }` (200/503, `no-store`); `/api/meta` no longer exposes `aiProvider`.
+- **Logging:** request logs keep only pathname (query strings dropped); `/api/health` excluded from request logs.
+- **Supply chain:** base images pinned by digest; CPU `torch==2.13.0+cpu`/`torchvision==0.28.0+cpu` installed from the PyTorch CPU index only; all other Python deps exact-pinned; `.env.example` no longer copied into the runtime image; `.dockerignore` excludes `.github`.
+- **Mandi Bhav:** fixed the `dprice`/`dpricePrefix` cache-key bug that failed the Mandi suites (`server/src/services/mandi.js`).
+- **Docs:** README, `.env.example`, `docs/API.md`, `docs/ARCHITECTURE.md`, `docs/DATABASE.md`, `docs/REQUIREMENTS.md`, `docs/features/deployment.md` updated; stale README claim about a plaintext Kaggle token in `plant-disease/plant_disease.ipynb` corrected (it contained only an empty placeholder).
+
+### Fixed
+
+- Live i18n coverage for all new Settings/privacy/error strings (1,300 keys, 889 literal `t()` calls across 47 files).
+- F-06 API error-code mapping in `LoginPage`/`SettingsPage`; Settings no longer shows raw server codes.
+
+### Verified
+
+- `npm run lint` clean; `npm run build` succeeded (`web/dist/assets/index-BvwTF7xT.js` 684.03 kB, pre-existing chunk-size warning only); `node web/scripts/check-i18n.mjs` OK.
+- Full `npm test` through the `cropveda_app` pooler role: **161 tests, 161 pass, 0 fail**; `pytest`: **28 passed**; `npm audit --omit=dev`: 0 vulnerabilities.
+- Least-privilege DB role verified: direct and pooler logins work, `CREATE TABLE` probe denied, `rolsuper`/`rolbypassrls` false; `npm run db:setup` succeeds via `ADMIN_DATABASE_URL` and lists all seven tables.
+- Vercel deployment `dpl_C1M2Fn21yN9Tope8DeTJBhPJwfRK` ready and aliased to `https://cropveda-ai.vercel.app`; live smoke **14/14 checks passed** (minimal health, strict CSP/HSTS, `/privacy`, no `aiProvider`, stateless anon CSRF + no cookie, CSRF enforcement, register/login/password change/export/Google link guard/unlink, soil analysis 2.3 s, plant disease scan 4.3 s, account deletion, relogin 401). Details in `docs/features/deployment.md` §7 and `docs/REQUIREMENTS.md` §9.
+- Not verified live / external: Google Sign-In button on Vercel still returns Google 403 until `https://cropveda-ai.vercel.app` is added to the OAuth client's Authorized JavaScript origins; Pillow CVE-2026-137940 has no fixed release (mitigated in code: pixel cap + ImageMath disabled); actual browser camera capture on Vercel HTTPS not exercised in this pass.
+
 ## 2026-12-31 — Vercel deployment (Container Runtime) and production verification
 
 ### Added

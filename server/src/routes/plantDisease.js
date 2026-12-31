@@ -114,7 +114,9 @@ export function createPlantDiseaseRouter({ config, db, cache, ml, ai, logger, li
   router.post(
     '/plant-disease',
     limiters.analysis,
+    limiters.budgets.ai,
     upload.single('image'),
+    limiters.concurrency,
     asyncHandler(async (req, res) => {
       const file = req.file;
       if (!file?.buffer?.length) {
@@ -213,6 +215,7 @@ export function createPlantDiseaseRouter({ config, db, cache, ml, ai, logger, li
     '/plant-disease/scans/:id/explanation',
     limiters.ai,
     requireUuidParam('id', SCAN_PARAM),
+    limiters.budgets.ai,
     asyncHandler(async (req, res) => {
       const row = await ownedRow(req.params.id, req.session.userId);
       const explanation = await ai.generate('plant_disease', contextFromRow(row));

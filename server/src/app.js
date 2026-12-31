@@ -8,7 +8,9 @@ import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import pinoHttp from 'pino-http';
 import { AppError, notFound } from './errors.js';
 import { httpLoggerOptions } from './logger.js';
-import { createCsrfProtection, ensureCsrfToken } from './middleware/csrf.js';
+import { createCsrfProtection } from './middleware/csrf.js';
+import { createBudgetMiddleware } from './middleware/budget.js';
+import { createConcurrencyGate } from './middleware/concurrency.js';
 import { apiNotFound, errorHandler } from './middleware/errorHandler.js';
 import { createAuthRouter, SESSION_COOKIE_NAME } from './routes/auth.js';
 import { createAnalysesRouter } from './routes/analyses.js';
@@ -17,6 +19,7 @@ import { createWeatherRouter } from './routes/weather.js';
 import { createMandiRouter } from './routes/mandi.js';
 import { createWeatherService } from './services/weather.js';
 import { createMandiService } from './services/mandi.js';
+import { createUsageService } from './services/usage.js';
 import { SUPPORTED_LANGUAGES } from './config.js';
 import {
   CATEGORICAL_OPTIONS,
@@ -26,7 +29,7 @@ import {
   SOIL_CLASSES,
 } from './services/options.js';
 
-function createLimiters(config, logger) {
+function createLimiters(config, logger, usage) {
   const make = (name, { keyByUser = false } = {}) => {
     const { windowMs, limit } = config.rateLimits[name];
     const options = {
@@ -50,7 +53,11 @@ function createLimiters(config, logger) {
       return next();
     });
   };
+  const budget = (scope) => createBudgetMiddleware({ usage, config, scope, logger });
   return {
+    session: make('session'),
+    api: make('api'),
+    account: make('account', { keyByUser: true }),
     auth: make('auth'),
     register: make('register'),
     analysis: make('analysis', { keyByUser: true }),
@@ -59,6 +66,13 @@ function createLimiters(config, logger) {
     voice: make('voice', { keyByUser: true }),
     weather: make('weather', { keyByUser: true }),
     mandi: make('mandi', { keyByUser: true }),
+    budgets: {
+      ai: budget('ai'),
+      voice: budget('voice'),
+      weather: budget('weather'),
+      mandi: budget('mandi'),
+    },
+    concurrency: createConcurrencyGate({ max: config.expensiveConcurrency }),
   };
 }
 
@@ -66,6 +80,7 @@ export function createApp({ config, db, cache, ml, ai, logger, verifyGoogle = nu
   const app = express();
   const weatherService = weather || createWeatherService({ config, logger });
   const mandiService = mandi || createMandiService({ config, db, logger });
+  const usage = createUsageService({ db, logger });
   app.disable('x-powered-by');
   if (config.trustProxy !== false) app.set('trust proxy', config.trustProxy);
 
@@ -116,6 +131,12 @@ export function createApp({ config, db, cache, ml, ai, logger, verifyGoogle = nu
     createTableIfMissing: false,
     pruneSessionInterval: 900,
   });
+  const cookieOptions = {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: config.cookieSecure,
+    path: '/',
+  };
   app.use(session({
     name: SESSION_COOKIE_NAME,
     secret: config.sessionSecret,
@@ -124,45 +145,62 @@ export function createApp({ config, db, cache, ml, ai, logger, verifyGoogle = nu
     saveUninitialized: false,
     rolling: true,
     cookie: {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: config.cookieSecure,
+      ...cookieOptions,
       maxAge: config.sessionMaxAgeMs,
-      path: '/',
     },
   }));
 
-  const limiters = createLimiters(config, logger);
+  // Absolute session lifetime: rolling cookies renew the idle window, but a
+  // session can never live longer than sessionAbsoluteMs from sign-in.
+  app.use((req, res, next) => {
+    const current = req.session;
+    if (!current?.userId) return next();
+    const created = Number(current.createdAt);
+    if (!Number.isFinite(created) || created <= 0) {
+      // Sessions created before this field existed start their absolute clock now.
+      current.createdAt = Date.now();
+      return next();
+    }
+    if (Date.now() - created <= config.sessionAbsoluteMs) return next();
+    logger?.info({ event: 'auth.session_expired' }, 'absolute session lifetime reached');
+    res.clearCookie(SESSION_COOKIE_NAME, cookieOptions);
+    return current.regenerate((error) => {
+      if (error) {
+        logger?.warn({ err: error?.message }, 'session expiry cleanup failed');
+        return next(error);
+      }
+      return next();
+    });
+  });
+
+  const limiters = createLimiters(config, logger, usage);
+  app.use('/api', limiters.api);
+  app.use('/api/auth/session', limiters.session);
   app.use('/api/auth/login', limiters.auth);
   app.use('/api/auth/google', limiters.auth);
   app.use('/api/auth/register', limiters.register);
-  app.use('/api', createCsrfProtection({ allowedOrigins: config.allowedOrigins }));
+  app.use('/api/me', limiters.account);
+  app.use('/api', createCsrfProtection({
+    allowedOrigins: config.allowedOrigins,
+    secret: config.sessionSecret,
+  }));
 
   // -------------------------------------------------------------------------
   // Public API
   // -------------------------------------------------------------------------
 
   app.get('/api/health', async (_req, res) => {
-    let database = false;
-    let mlReady;
+    let ok = false;
     try {
       await db.query('SELECT 1');
-      database = true;
+      ok = Boolean(await ml.health());
     } catch (error) {
-      logger?.warn({ err: error?.message }, 'health check: database unavailable');
+      logger?.warn({ err: error?.message }, 'health check failed');
     }
-    try {
-      mlReady = await ml.health();
-    } catch {
-      mlReady = false;
-    }
-    const ok = database && mlReady;
-    res.status(ok ? 200 : 503).json({
-      ok,
-      database,
-      mlService: mlReady,
-      timestamp: new Date().toISOString(),
-    });
+    if (!ok) logger?.warn('health check degraded');
+    res.set('Cache-Control', 'no-store');
+    // Public liveness probe: return only a boolean, never dependency names or versions.
+    res.status(ok ? 200 : 503).json({ ok });
   });
 
   app.get('/api/meta', (_req, res) => {
@@ -174,23 +212,18 @@ export function createApp({ config, db, cache, ml, ai, logger, verifyGoogle = nu
       fertilizerClasses: FERTILIZER_CLASSES,
       fertilizerFeatureKeys: FERTILIZER_FEATURE_KEYS,
       voiceLanguages: SUPPORTED_LANGUAGES,
-      aiProvider: ai.provider,
       googleSignInEnabled: Boolean(config.googleClientId),
       weatherEnabled: Boolean(weatherService.configured),
       mandiEnabled: Boolean(mandiService.configured),
     });
   });
 
-  app.get('/api/auth/session', (req, res, next) => {
-    // The router handler owns the response; ensure a token exists even on errors later.
-    ensureCsrfToken(req);
-    next();
-  });
-
   app.use('/api', createAuthRouter({
     config,
     db,
+    cache,
     logger,
+    usage,
     verifyGoogle,
     weatherEnabled: Boolean(weatherService.configured),
     mandiEnabled: Boolean(mandiService.configured),

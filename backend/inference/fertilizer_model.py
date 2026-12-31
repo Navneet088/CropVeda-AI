@@ -3,6 +3,8 @@ import joblib
 import numpy as np
 import xgboost as xgb
 
+from backend.inference.model_integrity import verify_model_file
+
 
 BASE_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "../..")
@@ -37,7 +39,7 @@ if os.path.exists(XGB_MODEL_PATH):
     fertilizer_model = xgb.XGBClassifier()
 
     fertilizer_model.load_model(
-        XGB_MODEL_PATH
+        verify_model_file(XGB_MODEL_PATH)
     )
 
     print("XGBoost JSON Model Loaded")
@@ -45,7 +47,7 @@ if os.path.exists(XGB_MODEL_PATH):
 elif os.path.exists(XGB_PKL_PATH):
 
     fertilizer_model = joblib.load(
-        XGB_PKL_PATH
+        verify_model_file(XGB_PKL_PATH)
     )
 
     print("XGBoost PKL Model Loaded")
@@ -58,11 +60,11 @@ else:
 
 
 ordinal_encoder = joblib.load(
-    ORDINAL_ENCODER_PATH
+    verify_model_file(ORDINAL_ENCODER_PATH)
 )
 
 target_encoder = joblib.load(
-    TARGET_ENCODER_PATH
+    verify_model_file(TARGET_ENCODER_PATH)
 )
 
 

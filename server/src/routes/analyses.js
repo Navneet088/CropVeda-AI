@@ -203,7 +203,7 @@ export function createAnalysesRouter({ config, db, cache, ml, ai, logger, limite
   // Stage 1: soil type + Grad-CAM
   // -------------------------------------------------------------------------
 
-  router.post('/analyses', limiters.analysis, upload.single('image'), asyncHandler(async (req, res) => {
+  router.post('/analyses', limiters.analysis, limiters.budgets.ai, upload.single('image'), limiters.concurrency, asyncHandler(async (req, res) => {
     if (!req.file?.buffer?.length) {
       throw badRequest('IMAGE_REQUIRED', 'Choose a soil photo to analyse.', { image: 'A JPG, PNG or WebP photo is required.' });
     }
@@ -248,6 +248,8 @@ export function createAnalysesRouter({ config, db, cache, ml, ai, logger, limite
     limiters.analysis,
     requireUuidParam('id'),
     validateBody(cropInputsSchema),
+    limiters.budgets.ai,
+    limiters.concurrency,
     asyncHandler(async (req, res) => {
       const row = await ownedRow(req.params.id, req.session.userId);
       if (!row.soil_result) {
@@ -317,6 +319,8 @@ export function createAnalysesRouter({ config, db, cache, ml, ai, logger, limite
     limiters.analysis,
     requireUuidParam('id'),
     validateBody(fertilizerInputsSchema),
+    limiters.budgets.ai,
+    limiters.concurrency,
     asyncHandler(async (req, res) => {
       const row = await ownedRow(req.params.id, req.session.userId);
       if (!row.crop_result) {
@@ -400,6 +404,7 @@ export function createAnalysesRouter({ config, db, cache, ml, ai, logger, limite
     '/analyses/:id/explanation/:stage',
     limiters.ai,
     requireUuidParam('id'),
+    limiters.budgets.ai,
     asyncHandler(async (req, res) => {
       const stage = req.params.stage;
       if (!Object.prototype.hasOwnProperty.call(EXPLANATION_COLUMNS, stage)) {
@@ -474,7 +479,7 @@ export function createAnalysesRouter({ config, db, cache, ml, ai, logger, limite
   // PDF report (existing Python generator)
   // -------------------------------------------------------------------------
 
-  router.post('/analyses/:id/report', limiters.report, requireUuidParam('id'), asyncHandler(async (req, res) => {
+  router.post('/analyses/:id/report', limiters.report, requireUuidParam('id'), limiters.concurrency, asyncHandler(async (req, res) => {
     const row = await ownedRow(req.params.id, req.session.userId);
     if (!row.fertilizer_result) {
       throw conflict('ANALYSIS_INCOMPLETE', 'Complete all three steps before downloading the report.');
@@ -566,6 +571,7 @@ export function createAnalysesRouter({ config, db, cache, ml, ai, logger, limite
     limiters.voice,
     requireUuidParam('id'),
     validateBody(voiceSchema),
+    limiters.budgets.voice,
     asyncHandler(async (req, res) => {
       const row = await ownedRow(req.params.id, req.session.userId);
       if (!row.fertilizer_result) {

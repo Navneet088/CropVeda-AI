@@ -2,8 +2,10 @@ import os
 import torch
 import torch.nn as nn
 from torchvision.models import resnet18
-from PIL import Image
 from torchvision import transforms
+
+from backend.inference.image_safety import load_rgb_image
+from backend.inference.model_integrity import verify_model_file
 
 MODEL_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../models/best_soil_resnet18.pth"))
 
@@ -16,7 +18,11 @@ NUM_CLASSES = len(CLASS_NAMES)
 model = resnet18(weights=None)
 model.fc = nn.Linear(model.fc.in_features, NUM_CLASSES)
 
-checkpoint = torch.load(MODEL_PATH, map_location=device, weights_only=False)
+checkpoint = torch.load(
+    verify_model_file(MODEL_PATH),
+    map_location=device,
+    weights_only=True,
+)
 
 if "model_state_dict" in checkpoint:
     state_dict = checkpoint["model_state_dict"]
@@ -43,7 +49,7 @@ transform = transforms.Compose([
 ])
 
 def predict_soil_image(image_path):
-    image = Image.open(image_path).convert("RGB")
+    image = load_rgb_image(image_path)
     image_tensor = transform(image).unsqueeze(0).to(device)
 
     with torch.no_grad():

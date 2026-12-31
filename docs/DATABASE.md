@@ -6,10 +6,10 @@
 |---|---|
 | Engine | PostgreSQL 14+ (verified against Supabase PostgreSQL 17.12) |
 | Library | `pg` (node-postgres) pool with parameterised SQL |
-| Connection | `DATABASE_URL` in `.env` at project root, loaded by `server/src/config.js` |
+| Connection | `DATABASE_URL` in `.env` at project root for the least-privilege `cropveda_app` role; `ADMIN_DATABASE_URL` (owner) is used only by `npm run db:setup` |
 | Pool settings | `max: 10`, `idleTimeoutMillis: 60000`, `connectionTimeoutMillis: 20000`, `keepAlive: true`, `query_timeout: 15000`, `statement_timeout: 15000`, `application_name: 'cropveda-v2'` |
-| SSL | `sslmode=require` → TLS without CA verification; `sslmode=verify-full` → `DATABASE_CA_CERT` (PEM) with `rejectUnauthorized: true` (or system CAs if no cert set); local hosts → no TLS; remote hosts without explicit mode → TLS without CA verification |
-| Tables used by v2 | `users`, `user_sessions`, `analyses`, `weather_daily_history`, `plant_disease_scans`, `mandi_price_cache` |
+| SSL | Local hosts → no TLS (unless `sslmode` asks for it); remote hosts → `rejectUnauthorized: true` with `DATABASE_CA_CERT`; production rejects a missing CA and `sslmode=disable/allow/prefer`; development falls back to permissive TLS without a CA |
+| Tables used by v2 | `users`, `user_sessions`, `analyses`, `weather_daily_history`, `plant_disease_scans`, `mandi_price_cache`, `usage_counters` |
 | DDL source of truth | [`schema.sql`](../schema.sql), applied with `npm run db:setup` |
 
 Schema setup:
@@ -18,7 +18,7 @@ Schema setup:
 npm run db:setup
 ```
 
-`server/scripts/setupDb.js` runs `schema.sql` as one idempotent script and verifies that `users`, `user_sessions`, `analyses`, `weather_daily_history`, `plant_disease_scans` and `mandi_price_cache` exist. It uses a 15 s connection timeout and exits non-zero on failure. The Node server also checks `users`, `analyses`, `weather_daily_history`, `plant_disease_scans` and `mandi_price_cache` at boot and refuses to start with a hint to run `db:setup` when they are missing.
+`server/scripts/setupDb.js` runs `schema.sql` as one idempotent script (using `ADMIN_DATABASE_URL` when set, otherwise `DATABASE_URL`) and verifies that all seven tables — `users`, `user_sessions`, `analyses`, `weather_daily_history`, `plant_disease_scans`, `mandi_price_cache`, `usage_counters` — exist. It uses a 15 s connection timeout and exits non-zero on failure. The Node server also checks all seven tables at boot and refuses to start with a hint to run `db:setup` when any is missing.
 
 Runtime images (soil photos and leaf photos), Grad-CAM, SHAP charts and PDF reports are **never stored in the database**. They live in `runtime/cache/analyses/<id>/` (`soil.jpg`, `gradcam.jpg`, `shap.png`, `report.pdf`, `leaf.jpg`) and expire after `ARTIFACT_TTL_MINUTES` (default 30) or on restart. See [ARCHITECTURE.md](ARCHITECTURE.md#runtime-artifact-cache).
 
@@ -247,7 +247,9 @@ All SQL lives in `server/src/routes/auth.js`, `server/src/routes/analyses.js`, `
 - `SELECT id FROM users WHERE email = $1` (registration duplicate check)
 - `INSERT INTO users (id, email, password_hash, full_name) VALUES ($1,$2,$3,$4) RETURNING ...`
 - `SELECT ... FROM users WHERE email = $1` / `WHERE id = $1` / `WHERE google_sub = $1`
-- `UPDATE users SET google_sub = $2, ... WHERE id = $1 RETURNING ...` (Google link)
+- `UPDATE users SET google_sub = $2, ... WHERE id = $1 RETURNING ...` (authenticated Google link) / `SET google_sub = NULL` (unlink)
+- `UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1` and `DELETE FROM user_sessions WHERE sess->>'userId' = $1 AND sid <> $2` (password change)
+- `SELECT id FROM analyses WHERE user_id = $1 UNION ALL SELECT id FROM plant_disease_scans WHERE user_id = $1` then `DELETE FROM users WHERE id = $1` (account deletion, cascades to analyses/scans/weather; routes clean cache directories and `usage_counters`)
 - `UPDATE users SET <allowed columns>, updated_at = NOW() WHERE id = $N RETURNING ...`
 - `UPDATE users SET farm_context = COALESCE(farm_context, '{}'::jsonb) || $2::jsonb, updated_at = NOW() WHERE id = $1` (prefill memory after crop/fertilizer)
 
@@ -289,29 +291,86 @@ All SQL lives in `server/src/routes/auth.js`, `server/src/routes/analyses.js`, `
 - State cache read: `SELECT cache_key, payload, fetched_at, expires_at FROM mandi_price_cache WHERE cache_key LIKE $1 OR cache_key LIKE $2 OR cache_key = $3 OR cache_key = $4` (price prefix, qty prefix, shared anchor key, state empty marker — all keys are built server-side from validated catalog ids and the sanitised namespace).
 - Cache/quota write (upsert): `INSERT INTO mandi_price_cache (cache_key, payload, fetched_at, expires_at) VALUES ($1, $2::jsonb, NOW(), $3) ON CONFLICT (cache_key) DO UPDATE SET payload = EXCLUDED.payload, fetched_at = NOW(), expires_at = EXCLUDED.expires_at`.
 
-No query interpolates user-supplied values; the only dynamic column names are fixed allow-lists (`EXPLANATION_COLUMNS`, profile columns). All pagination, IDs, timestamps and payloads are bound as parameters.
+## Table `usage_counters`
 
-## Queries used by the app
+PostgreSQL-backed daily counters used for feature budgets and login throttling so limits survive restarts and are shared by every app instance (see `server/src/services/usage.js`).
+
+```sql
+CREATE TABLE IF NOT EXISTS usage_counters (
+    bucket TEXT NOT NULL,
+    day DATE NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (bucket, day)
+);
+
+CREATE INDEX IF NOT EXISTS idx_usage_counters_day ON usage_counters (day);
+```
+
+| Column | Notes |
+|---|---|
+| `bucket` | `ai:user:<uuid>`, `ai:global`, `voice:*`, `weather:*`, `mandi:*` for daily budgets; `login_fail:<window>:<emailHash>` for failed-login throttling |
+| `day` | UTC date (`(NOW() AT TIME ZONE 'UTC')::date`); rows older than 30 days are pruned opportunistically (at most hourly) |
+| `count` | Atomic increment is `INSERT ... ON CONFLICT DO UPDATE ... WHERE count < limit RETURNING count`, so concurrent requests cannot overshoot |
+| `updated_at` | Last change time |
+
+Limits are configured with `AI_USER_DAILY_LIMIT` / `AI_GLOBAL_DAILY_LIMIT`, `VOICE_*`, `WEATHER_*`, `MANDI_*` (defaults in `.env.example`). Reaching a budget returns 429 `DAILY_LIMIT_REACHED`. Deleting a user removes their budget buckets and login-failure hash buckets. If the table is missing, the usage service logs one warning and fails open; production applies `schema.sql` first and the server startup check verifies `usage_counters` exists.
+
+No query interpolates user-supplied values; the only dynamic column names are fixed allow-lists (`EXPLANATION_COLUMNS`, profile columns). All pagination, IDs, timestamps and payloads are bound as parameters.
 
 ## Removed legacy table `soil_records`
 
 The old Flask app and its `soil_records` table were removed during the legacy cleanup. `schema.sql` no longer creates `soil_records` or `idx_soil_records_version`; the table (which had 0 rows) was dropped from the configured database. Existing backups that still contain it are harmless — nothing in v2 reads or writes it, and legacy rows are not migrated into `analyses`.
 
+## Least-privilege application role
+
+The running app must not connect as the database owner. Create a `cropveda_app` login role with only DML rights on the seven app tables, no DDL and no privilege escalation. Run this as the owner/admin role once, then keep its URL for `ADMIN_DATABASE_URL` (used only by `npm run db:setup`).
+
+```sql
+-- Run as the owner (e.g. Supabase postgres); choose a long random password.
+CREATE ROLE cropveda_app WITH LOGIN PASSWORD '<long-random-password>'
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+-- If the role already exists, rotate with:
+-- ALTER ROLE cropveda_app WITH LOGIN PASSWORD '<long-random-password>';
+
+ALTER ROLE cropveda_app CONNECTION LIMIT 20;
+ALTER ROLE cropveda_app SET statement_timeout = '15s';
+ALTER ROLE cropveda_app SET idle_in_transaction_session_timeout = '30s';
+
+GRANT CONNECT ON DATABASE postgres TO cropveda_app;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+REVOKE CREATE ON SCHEMA public FROM cropveda_app;
+GRANT USAGE ON SCHEMA public TO cropveda_app;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+  users, user_sessions, analyses, weather_daily_history,
+  plant_disease_scans, mandi_price_cache, usage_counters
+TO cropveda_app;
+GRANT USAGE, SELECT ON SEQUENCE weather_daily_history_id_seq TO cropveda_app;
+```
+
+Notes:
+
+- Supabase's `postgres` role is not a superuser (`rolsuper = false`), so changing attributes like `NOSUPERUSER` on a newly created role is unnecessary; verify the role attributes (`rolsuper`, `rolcreatedb`, `rolcreaterole`, `rolreplication`, `rolbypassrls` all false) instead. `NOINHERIT` and session timeouts can be altered by the role owner (Supabase `postgres`).
+- Verified on 2026-12-31: direct (`db.<ref>.supabase.co:5432`) and transaction-pooler (`...pooler.supabase.com:6543`, username `cropveda_app.<ref>`) connections both work, a `CREATE TABLE` probe is denied, and the full Node test suite passes through the app role.
+- New tables added later need explicit grants for `cropveda_app` (and shell access if needed).
+
 ## Setting up a new database
 
 1. Create a PostgreSQL database (for example a Supabase project).
-2. Put the connection string in `.env` as `DATABASE_URL`. URL-encode special characters in the password (`@` → `%40`, `#` → `%23`, `:` → `%3A`). Prefer the session pooler on port 5432 if using Supabase.
-3. Run `npm run db:setup`.
-4. Start the server with `npm start` and check `GET /api/health` returns `{ ok: true, database: true, mlService: true }`.
+2. Put the owner/admin connection string in `.env` as `ADMIN_DATABASE_URL` (run `npm run db:setup` with it) and the least-privilege app connection string as `DATABASE_URL` (see the role SQL above). URL-encode special characters in passwords (`@` → `%40`, `#` → `%23`, `:` → `%3A`).
+3. For a remote database, set `DATABASE_CA_CERT` to the server CA PEM (Supabase Root 2021 CA for Supabase). Single-line PEM with literal `\n` is accepted. Production refuses a remote database without this CA or with `sslmode=disable/allow/prefer`.
+4. Run `npm run db:setup`.
+5. Start the server with `npm start` and check `GET /api/health` returns `{"ok":true}` (503 `{"ok":false}` if the DB or ML sidecar is not ready).
 
 Connection string examples (Supabase):
 
 | Type | Format |
 |---|---|
-| Shared pooler | `postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require` |
-| Direct | `postgresql://postgres:<password>@db.<project-ref>.supabase.co:5432/postgres?sslmode=require` |
+| Transaction pooler (app) | `postgresql://cropveda_app.<project-ref>:<password>@aws-1-<region>.pooler.supabase.com:6543/postgres` (no `sslmode` query parameter) |
+| Direct (admin/setup) | `postgresql://postgres:<password>@db.<project-ref>.supabase.co:5432/postgres` |
 
-For certificate verification set `DATABASE_CA_CERT` to the PEM content and use `sslmode=verify-full`.
+Do not append `?sslmode=require`: `pg` treats it as verify-full without a custom CA and fails against Supabase's chain. TLS is enabled by default for remote hosts and verified with `DATABASE_CA_CERT` (`rejectUnauthorized: true`). Local development hosts (`localhost`, `127.0.0.1`, `::1`) connect without TLS unless `sslmode` asks for it.
 
 ## Schema changes / migrations
 
@@ -327,7 +386,11 @@ There is no migration tool. `schema.sql` is idempotent (`CREATE TABLE IF NOT EXI
 
 | Error | Cause | Fix |
 |---|---|---|
-| `getaddrinfo ENOTFOUND <host>` / transient DNS | Network/DNS outage reaching the remote database | Retry; the pool reconnects on the next query. Health endpoint reports `database: false` during the outage |
+| `getaddrinfo ENOTFOUND <host>` / transient DNS | Network/DNS outage reaching the remote database | Retry; the pool reconnects on the next query. `/api/health` returns 503 `{"ok":false}` during the outage |
+| `DATABASE_CA_CERT is required in production for a remote database` | Production remote DB without CA PEM | Set `DATABASE_CA_CERT` (single line with literal `\n` is fine) and redeploy |
+| `DATABASE_URL must require TLS (remove sslmode=disable/allow/prefer)` | Production remote DB with an insecure `sslmode` | Remove the `sslmode` parameter (or use a secure mode) |
+| `self-signed certificate in certificate chain` / `unable to verify the first certificate` | Missing or wrong CA, or `sslmode=require` overriding the CA | Use the correct server CA in `DATABASE_CA_CERT` and omit `sslmode` |
+| `permission denied for table ...` / `permission denied for schema public` | App role lacks a grant after a new table/migration | Re-run the grants from "Least-privilege application role" for the new table, or run `npm run db:setup` as `ADMIN_DATABASE_URL` |
 | `password authentication failed` | Wrong or unescaped password | Fix `DATABASE_URL`; restart the server |
 | `relation "users" does not exist` / `relation "weather_daily_history" does not exist` / `relation "plant_disease_scans" does not exist` / `relation "mandi_price_cache" does not exist` / boot message "database check failed" | `schema.sql` not applied (or applied before the weather/plant/mandi feature was added) | Run `npm run db:setup` (idempotent) and restart the server |
 | `timeout exceeded when trying to connect` | Remote DB unreachable or pool exhausted | Check network; pool has 20 s connect timeout and 15 s query/statement timeout |

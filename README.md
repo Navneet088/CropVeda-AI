@@ -6,7 +6,7 @@ CropVeda AI v2 is a Node.js + React application that reuses the existing trained
 
 ## Features
 
-- **Accounts** — email + password (Argon2id) or optional Google Sign-In. Server-side sessions in PostgreSQL, 30-day rolling cookie, sign out. No Farm ID.
+- **Accounts** — email + password (Argon2id) or optional Google Sign-In. Google sign-in never auto-links an existing password account; sign in with your password and link Google from Settings. Server-side sessions in PostgreSQL, 30-day rolling cookie, sign out. Settings adds password change (signs out other devices), Google link/unlink (Google cannot be removed while it is the only sign-in method), a JSON **Download my data** export, and permanent account deletion (type `DELETE` + current password; removes analyses, leaf scans, weather history and cached files). Public bilingual privacy notice at `/privacy`. No Farm ID.
 - **Farmer profile** — name, farm name, location and preferred language are saved once in Settings and reused in reports and prefill.
 - **Soil Health Type** (`/soil`) — upload or camera-capture a photo; predicted soil type, confidence, class probabilities, Grad-CAM heatmap with a compare slider, and an AI explanation.
 - **Crop Recommendation** (`/crop`) — N, P, K, temperature, humidity, pH and rainfall give the top 5 crops ranked by model probability, with an AI explanation.
@@ -20,7 +20,7 @@ CropVeda AI v2 is a Node.js + React application that reuses the existing trained
 - **PDF report & voice summary** — on a completed test, a PDF from the existing ReportLab generator and a spoken summary from server-composed text (Sarvam translate + TTS) in 11 Indian languages.
 - **Runtime-only images** — uploaded soil and leaf photos, Grad-CAM and SHAP charts live only in `runtime/cache/analyses/<id>/` (`soil.jpg`, `leaf.jpg`, `gradcam.jpg`, `shap.png`, `report.pdf`) with a 30-minute sliding TTL. Nothing image-related is written to the database; cache is wiped on server restart.
 - **History** — paginated own analyses newest first, reopen any step, delete with confirmation; the History page also links to saved leaf scans.
-- **Security** — parameterised SQL, strict Zod validation, Helmet CSP, CSRF tokens + Origin checks, rate limits, Sharp-normalised uploads, owner-only artifact and leaf-photo routes, generic error messages.
+- **Security** — parameterised SQL over a least-privilege PostgreSQL role (`cropveda_app`: no DDL, no `BYPASSRLS`, statement timeout), verified TLS for remote databases with `DATABASE_CA_CERT`, strict Zod validation, Helmet CSP, session-bound CSRF plus a stateless signed anonymous CSRF token (no session row for signed-out visitors) and Origin checks, rate limits, persistent daily feature budgets and a CPU concurrency gate, Sharp-normalised uploads with pixel limits, PIL image-safety guards, owner-only artifact and leaf-photo routes, generic error messages, model checksum verification, pinned base images and Python packages, and no hardcoded secrets. See [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Tech stack
 
@@ -37,7 +37,7 @@ CropVeda AI v2 is a Node.js + React application that reuses the existing trained
 | AI explanations | OpenAI-compatible `LLM_*` → Groq `openai/gpt-oss-120b` → Gemini `gemini-2.5-flash` (OpenAI-compatible) → Sarvam `sarvam-105b`, automatic failover, rules fallback |
 | Weather | Google Maps Platform Weather API v1 (server-side key, in-memory TTL caches), Open-Meteo geocoder for town search, deterministic advisories, PostgreSQL daily log |
 | Mandi Bhav | CEDA Agmarknet API (server-side Bearer key, 40 requests/hour quota), PostgreSQL shared price/quota cache with TTL, bounded parallel refresh, local WebP grain photos, `localStorage` sale basket |
-| Tests | `node --test` + `supertest` + `node:assert`, pytest suite for the retained Python modules (23 tests) |
+| Tests | `node --test` + `supertest` + `node:assert` (161 Node tests), pytest suite for the retained Python modules and security hardening (28 tests) |
 
 ## Documentation map
 
@@ -45,7 +45,8 @@ CropVeda AI v2 is a Node.js + React application that reuses the existing trained
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, folder map, startup order, request flows, runtime cache, security, extension guide |
 | [docs/API.md](docs/API.md) | Every v2 route: auth, CSRF, request fields, responses, errors |
-| [docs/DATABASE.md](docs/DATABASE.md) | `users`, `user_sessions`, `analyses`, `weather_daily_history`, `plant_disease_scans`, `mandi_price_cache` tables, setup, queries |
+| [docs/DATABASE.md](docs/DATABASE.md) | `users`, `user_sessions`, `analyses`, `weather_daily_history`, `plant_disease_scans`, `mandi_price_cache`, `usage_counters` tables, least-privilege role, TLS, setup, queries |
+| [docs/SECURITY.md](docs/SECURITY.md) | Security audit remediation record: findings F-01..F-11, controls, mitigations and residual risks |
 | [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | Accepted requirements and verification results |
 | [docs/features/i18n.md](docs/features/i18n.md) | App-wide Hindi/English i18n, dictionaries, EN/हिं toggle, server-message mapping, bilingual AI explanation contract and "Read in both languages" button |
 | [docs/features/mandi-bhav.md](docs/features/mandi-bhav.md) | CEDA Agmarknet setup, quota-safe cache and refresh, 18-item catalog and photos, price board, basket estimate, page states |
@@ -85,14 +86,19 @@ Copy `.env.example` to `.env` in the project root and fill it in. Never commit `
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | Yes | PostgreSQL connection string (SSL is auto-negotiated; `sslmode=require` supported) |
-| `SESSION_SECRET` | Yes | Cookie signing secret, at least 32 characters |
+| `DATABASE_URL` | Yes | PostgreSQL connection string for the least-privilege app role (see `docs/DATABASE.md`). Remote hosts use verified TLS; `sslmode=disable/allow/prefer` are rejected in production |
+| `DATABASE_CA_CERT` | Production remote DB | PEM CA certificate used to verify the database server (single-line with literal `\n` accepted). Required in production for a remote database |
+| `ADMIN_DATABASE_URL` | `db:setup` only | Owner/admin connection string used by `npm run db:setup` for DDL and role setup; the running app never uses it |
+| `SESSION_SECRET` | Yes | Cookie/CSRF signing secret, at least 32 characters |
 | `ML_INTERNAL_TOKEN` | Yes | Shared secret between the Node server and the Python sidecar, at least 16 characters |
 | `PORT`, `HOST` | No | Node server address (defaults `127.0.0.1:4000`) |
 | `NODE_ENV`, `APP_ORIGIN`, `TRUST_PROXY`, `LOG_LEVEL` | No | Runtime mode, public origin for CSRF checks, proxy hops, log level |
 | `COOKIE_SECURE` | No | `true` only behind HTTPS (defaults to `true` when `NODE_ENV=production`) |
 | `ARTIFACT_TTL_MINUTES`, `ARTIFACT_CLEANUP_INTERVAL_SECONDS`, `UPLOAD_MAX_BYTES` | No | Runtime cache TTL (default 30 min), cleanup period, upload limit (default 5 MB) |
-| `ML_SERVICE_AUTOSTART`, `ML_SERVICE_HOST`, `ML_SERVICE_PORT`, `ML_SERVICE_URL`, `PYTHON_BIN` | No | Python sidecar launch and address (default `127.0.0.1:5055`, autostart on) |
+| `ML_SERVICE_AUTOSTART`, `ML_SERVICE_HOST`, `ML_SERVICE_PORT`, `ML_SERVICE_URL`, `PYTHON_BIN`, `ML_TORCH_THREADS` | No | Python sidecar launch and address (default `127.0.0.1:5055`, autostart on), PyTorch CPU threads (default 1) |
+| `SESSION_IDLE_DAYS`, `SESSION_ABSOLUTE_DAYS`, `LOGIN_FAILURE_LIMIT`, `LOGIN_FAILURE_WINDOW_MINUTES` | No | Session idle/absolute lifetime (defaults 7/30 days) and per-email failed-login throttle (10 per 15 min, persisted in `usage_counters`) |
+| `EXPENSIVE_CONCURRENCY` | No | Max concurrent CPU-heavy analysis requests before `503 SERVER_BUSY` (default 2) |
+| `AI_*`, `VOICE_*`, `WEATHER_*`, `MANDI_*` `USER_DAILY_LIMIT` / `GLOBAL_DAILY_LIMIT` | No | PostgreSQL-backed daily feature budgets per user and across all users (see `.env.example` for defaults) |
 | `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_TIMEOUT_MS` | No | Priority 1 OpenAI-compatible provider; `LLM_TIMEOUT_MS` is the per-provider timeout budget (default 25000 so one bilingual English + Hindi note fits, 1000–60000) |
 | `GROQ_API_KEY`, `GROQ_MODEL`, `GROQ_BASE_URL` | No | Priority 2 Groq provider (default model `openai/gpt-oss-120b`; `gpt-oss` models use low reasoning effort) |
 | `GEMINI_API_KEY` (alias `Gemini_API_Key`), `GEMINI_MODEL`, `GEMINI_BASE_URL` | No | Priority 3 Google Gemini through its OpenAI-compatible endpoint (default model `gemini-2.5-flash`) |
@@ -115,7 +121,7 @@ Configured AI providers are tried in the order `LLM_API_KEY` → `GROQ_API_KEY` 
 npm run db:setup
 ```
 
-This applies [`schema.sql`](schema.sql) idempotently: it creates `users`, `user_sessions`, `analyses`, `weather_daily_history`, `plant_disease_scans` and `mandi_price_cache`. Re-run it after pulling changes that add tables (it is safe on existing data).
+This applies [`schema.sql`](schema.sql) idempotently using `ADMIN_DATABASE_URL` (or `DATABASE_URL` if the admin URL is not set): it creates `users`, `user_sessions`, `analyses`, `weather_daily_history`, `plant_disease_scans`, `mandi_price_cache` and `usage_counters`. Re-run it after pulling changes that add tables (it is safe on existing data). For a hosted database, create the least-privilege `cropveda_app` role and use its connection string as `DATABASE_URL` — the SQL is in [`docs/DATABASE.md`](docs/DATABASE.md#least-privilege-application-role).
 
 ### 5. Build and run
 
@@ -124,7 +130,7 @@ npm run build   # builds web/dist (React frontend)
 npm start       # starts the Node API + serves web/dist + auto-starts the Python ML sidecar
 ```
 
-Open <http://127.0.0.1:4000>. First start takes roughly 30–40 seconds while the sidecar loads the soil, crop and fertilizer models; the leaf model loads on the first plant scan (a few seconds more on CPU). `GET /api/health` reports `{ ok, database, mlService }` until the server and sidecar are ready. Camera capture needs `localhost`, `127.0.0.1` or HTTPS; on a plain-HTTP LAN address the page explains this and upload still works.
+Open <http://127.0.0.1:4000>. First start takes roughly 30–40 seconds while the sidecar loads the soil, crop and fertilizer models; the leaf model loads on the first plant scan (a few seconds more on CPU). `GET /api/health` returns `{"ok":true}` (200) when both the database and the ML sidecar are ready, and `{"ok":false}` (503) otherwise; it never exposes dependency names or versions. Camera capture needs `localhost`, `127.0.0.1` or HTTPS; on a plain-HTTP LAN address the page explains this and upload still works.
 
 - Frontend development: `npm run dev:web` (Vite on port 5173, proxies `/api` to 4000) while `npm start` runs the API.
 - Layout/visual changes require `npm run build` and a server restart (or rely on Vite dev server).
@@ -135,11 +141,11 @@ Open <http://127.0.0.1:4000>. First start takes roughly 30–40 seconds while th
 ```bash
 npm run lint      # ESLint (server + web/src)
 npm test          # Node API/unit tests against the configured database (several min on remote DB)
-npm run test:py   # pytest suite for the retained Python modules, 23 tests
+npm run test:py   # pytest suite for the retained Python modules and security hardening, 28 tests
 npm audit --omit=dev
 ```
 
-Last verified runs on 2026-12-31: lint clean; `npm run build` succeeded (`web/dist/assets/index-*.js` 653.71 kB, only the pre-existing >500 kB chunk warning); `node web/scripts/check-i18n.mjs` reports 1,227 keys and 828 literal `t()` calls across 45 files. Full `npm test` (`node --test --test-concurrency=1`, 292.9 s against remote Supabase): **153 tests, 141 pass, 12 fail** — every failure is in the two DB-backed Mandi suites (`mandi service (CEDA Agmarknet cache)` 11, `mandi routes (configured)` 1) from the paused district-wise Mandi work; AI, API, Google sign-in, guards/limits, artifact cache, config, mlClient, plant disease (API + knowledge), soil health and weather suites all pass. A focused non-DB run after the bilingual changes (`weather`, `plantDisease`, `plantKnowledge`, `ai`, `config`, `soilHealth`, `mlClient`, `artifactCache`) passed **100/100**. Pytest **23 passed** (last run 2026-12-30; 5 pre-existing scikit-learn pickle warnings); `npm audit --omit=dev` 0 vulnerabilities. Node tests need a reachable PostgreSQL database because they exercise the real `users`/`analyses`/`weather_daily_history`/`plant_disease_scans`/`mandi_price_cache` tables and clean up their own `@cropveda.test` rows; the Mandi suite uses a scratch cache namespace and fake CEDA fetch, so it never spends live quota or touches live `v1` cache rows.
+Last verified runs on 2026-12-31 (after the security audit remediation): lint clean; `npm run build` succeeded (`web/dist/assets/index-*.js` 684.03 kB, only the pre-existing >500 kB chunk warning); `node web/scripts/check-i18n.mjs` reports 1,300 keys and 889 literal `t()` calls across 47 files. Full `npm test` (`node --test --test-concurrency=1`, against Supabase through the least-privilege `cropveda_app` pooler role): **161 tests, 161 pass, 0 fail** (including the new `security.test.js` suite for stateless anonymous CSRF, password change, export, delete cascade, budgets and the concurrency gate). Pytest **28 passed** (pre-existing scikit-learn pickle warnings only; new `tests/test_security_hardening.py` covers checksum manifest, tampered/missing/untracked model artifacts, image pixel cap, disabled `ImageMath.eval` and PDF report escaping). `npm audit --omit=dev` 0 vulnerabilities. Node tests need a reachable PostgreSQL database because they exercise the real `users`/`analyses`/`weather_daily_history`/`plant_disease_scans`/`mandi_price_cache`/`usage_counters` tables and clean up their own `@cropveda.test` rows; the Mandi suite uses a scratch cache namespace and fake CEDA fetch, so it never spends live quota or touches live `v1` cache rows.
 
 Hindi/English UI and bilingual AI notes live-verified in the in-app browser on 2026-12-31: landing, Login/Signup, Overview, Soil, Crop, Fertilizer (Hindi verdict, SHAP labels, parameter cards, deficiency notices, AI note + English block + regenerate), Plant Disease (scan, bundled-guide notice, AI crop care guide + medicine cards, bilingual toggle, EN switch), Weather, Mandi Bhav, History, Settings and 404 — no console/CSP errors and no horizontal page overflow at 360, 768 and 1440 px (long account emails in profile cards now wrap; the only 360 px overflow, `.wx-hours-strip`, is an intended horizontal scroller). Earlier live checks (2026-12-30) covered Groq (`openai/gpt-oss-120b`) five-section crop guides with medicine cards, guide regeneration, provider failover/fallback, and **Mandi Bhav**: live CEDA Agmarknet data (feed anchor `2025-10-30`; All India board filled to 18 priced anaaj + 15 arrival quantities after the hourly quota reset), headless Chrome at 1440×900 and 360×800 in a spent-quota partial run (39/39 checks, exposed `MANDI_BUSY` 503 for an uncached state) and a full-board run (36/36 checks including a 12-press Tab focus trap in the mobile basket sheet), with no console errors or horizontal overflow. Google Sign-In live button still returns 403 until the app origins are registered in Google Cloud (see Known limits).
 
@@ -148,8 +154,8 @@ Hindi/English UI and bilingual AI notes live-verified in the in-app browser on 2
 Production runs at **<https://cropveda-ai.vercel.app>** as one container built from the root [`Dockerfile`](Dockerfile): Node 22 + Express, the built React SPA (`web/dist`) and the Python ML sidecar (Python 3.13 venv with CPU PyTorch) in the same image, with Vercel routing traffic to port 80. Full details, env table, limits and verification are in [`docs/features/deployment.md`](docs/features/deployment.md).
 
 - `vercel.json` sets `"framework": "container"` and `"regions": ["dub1"]`; the project is `cropveda-ai`.
-- Production env vars (names only): `DATABASE_URL` (Supabase **transaction pooler** `...pooler.supabase.com:6543` URL **without** `sslmode`), `SESSION_SECRET`, `ML_INTERNAL_TOKEN`, `APP_ORIGIN=https://cropveda-ai.vercel.app`, `NODE_ENV=production`, `TRUST_PROXY=1`, `COOKIE_SECURE=true`, `SOIL_CACHE_DIR=/tmp/cropveda-cache`, `UPLOAD_MAX_BYTES=4400000` (under Vercel's 4.5 MB body cap), `ML_SERVICE_AUTOSTART=true`, `ML_SERVICE_URL=http://127.0.0.1:5055`, plus optional feature keys `GEMINI_API_KEY`, `GROQ_API_KEY`, `SARVAM_API_KEY`, `GOOGLE_WEATHER_API_KEY`, `GOOGLE_CLIENT_ID`, `CEDA_API_KEY`.
-- Deploy: `npx --yes vercel@latest deploy --prod --force`; check `curl https://cropveda-ai.vercel.app/api/health` → `{"ok":true,"database":true,"mlService":true}`.
+- Production env vars (names only): `DATABASE_URL` (Supabase **transaction pooler** `...pooler.supabase.com:6543` URL **without** `sslmode`, user `cropveda_app.<ref>` — least-privilege role), `DATABASE_CA_CERT` (Supabase Root 2021 CA PEM, single line with literal `\n`; required in production), `SESSION_SECRET`, `ML_INTERNAL_TOKEN`, `APP_ORIGIN=https://cropveda-ai.vercel.app`, `NODE_ENV=production`, `TRUST_PROXY=1`, `COOKIE_SECURE=true`, `SOIL_CACHE_DIR=/tmp/cropveda-cache`, `UPLOAD_MAX_BYTES=4400000` (under Vercel's 4.5 MB body cap), `ML_SERVICE_AUTOSTART=true`, `ML_SERVICE_URL=http://127.0.0.1:5055`, plus optional feature keys `GEMINI_API_KEY`, `GROQ_API_KEY`, `SARVAM_API_KEY`, `GOOGLE_WEATHER_API_KEY`, `GOOGLE_CLIENT_ID`, `CEDA_API_KEY`.
+- Deploy: `npx --yes vercel@latest deploy --prod --force`; check `curl https://cropveda-ai.vercel.app/api/health` → `{"ok":true}`.
 - Local container test: `docker build -t cropveda-ai:local .` then `docker run --rm --env-file <env> -p 8080:8080 cropveda-ai:local` (see the deployment doc for the env values).
 - Caveats: Hobby containers scale down after 5 minutes idle, so the first request afterwards pays a ~15–20 s Python/model cold start; `/tmp` artifacts (Grad-CAM/SHAP images, leaf photos, generated PDFs) are per-instance and lost on restart, while sessions, analyses and scans persist in PostgreSQL. Google Sign-In on the Vercel origin needs `https://cropveda-ai.vercel.app` in the Google Cloud OAuth client's Authorized JavaScript origins.
 
@@ -166,22 +172,24 @@ fullstack-Soil/
 │   │   ├── errors.js             # AppError + JSON error shape
 │   │   ├── logger.js             # pino logger (redacts secrets)
 │   │   ├── validation.js         # Zod schemas for auth, profile, crop, fertilizer, voice, weather, mandi
-│   │   ├── middleware/           # auth, csrf, validate, errorHandler
-│   │   ├── routes/               # auth.js, analyses.js, plantDisease.js, weather.js, mandi.js
+│   │   ├── middleware/           # auth, csrf (session + stateless anonymous token), budget, concurrency,
+│   │   │                         # validate, errorHandler
+│   │   ├── routes/               # auth.js (incl. password change, Google link, export, delete), analyses.js,
+│   │   │                         # plantDisease.js, weather.js, mandi.js
 │   │   └── services/             # ai, aiHindi, agronomyKnowledge, analysisMapper, artifactCache, google,
 │   │                             # imageUpload, mandi, mandiCatalog, mlClient, options, passwords,
-│   │                             # plantDiseaseKnowledge, plantScanMapper, sidecar, soilHealth, users,
+│   │                             # plantDiseaseKnowledge, plantScanMapper, sidecar, soilHealth, usage, users,
 │   │                             # weather, weatherNormalize
-│   ├── scripts/setupDb.js        # npm run db:setup
+│   ├── scripts/setupDb.js        # npm run db:setup (uses ADMIN_DATABASE_URL when set)
 │   └── test/                     # api, ai, artifactCache, config, mandi, mlClient, plantDisease,
-│                                 # plantKnowledge, soilHealth, weather tests + helpers
+│                                 # plantKnowledge, security, soilHealth, weather tests + helpers
 ├── ml_service/
 │   ├── server.py                 # Flask sidecar: /health /meta /soil /crop /fertilizer /plant-disease /report /voice
 │   └── requirements.txt          # pinned CPU-only Python deps used by the Docker image (and manual installs)
 ├── web/
 │   ├── public/grains/            # 18 local WebP grain photos (640×480) + CREDITS.md
 │   ├── src/
-│   │   ├── pages/                # Login, Overview, Soil, Crop, Fertilizer, PlantDisease, Weather, Mandi, History, Settings, NotFound
+│   │   ├── pages/                # Landing, Login, Privacy, Overview, Soil, Crop, Fertilizer, PlantDisease, Weather, Mandi, History, Settings, NotFound
 │   │   ├── components/           # AppShell, Artifacts, ExplanationPanel, ExplainContent, LanguageToggle, UploadPanel, CameraCapture, ...
 │   │   ├── context/              # AuthContext
 │   │   ├── hooks/                # useActiveAnalysis
@@ -190,13 +198,15 @@ fullstack-Soil/
 │   │   └── styles/               # base.css tokens, shell.css, pages.css, mandi.css
 │   ├── scripts/check-i18n.mjs    # dictionary key checker
 │   └── vite.config.js
-├── backend/                      # retained Python modules used by sidecar (models, Grad-CAM/SHAP, plant disease, PDF, voice)
-├── models/                       # trained model artifacts (used by the sidecar)
+├── backend/                      # retained Python modules used by sidecar (models, Grad-CAM/SHAP, plant disease, PDF, voice,
+│                                 # inference/model_integrity.py + inference/image_safety.py hardening helpers)
+├── models/                       # trained model artifacts + checksums.sha256 integrity manifest
 ├── plant-disease/                # leaf disease model: best_indian_crop_disease_effnetb2.pth, class_labels.json, notebook
-├── tests/                        # pytest suite for the retained Python modules (23 tests)
+├── tests/                        # pytest suite for the retained Python modules + security hardening (28 tests)
 ├── runtime/                      # gitignored: cache/, logs/, smoke.mjs
 ├── schema.sql                    # idempotent DDL for v2 tables
-├── docs/                         # architecture, API, DB, requirements, feature docs
+├── docs/                         # architecture, API, DB, requirements, security record, feature docs
+├── .github/workflows/            # security CI: lint, i18n check, build, npm audit, pytest
 ├── Dockerfile                    # Vercel container image: web build + prod Node deps + Python 3.13 ML venv
 ├── .dockerignore                 # keeps .env, node_modules, web/dist, runtime and tests out of the image
 ├── vercel.json                   # Container framework preset, dub1 region
@@ -216,13 +226,15 @@ fullstack-Soil/
 | `ordinal_encoder.pkl` | fertilizer + SHAP | Encodes the 7 categorical features |
 | `target_encoder.pkl` | fertilizer + SHAP | Decodes the 7 fertilizer classes |
 
+Every artifact in `models/` plus the leaf model and label map in `plant-disease/` is pinned by SHA-256 in [`models/checksums.sha256`](models/checksums.sha256). Python model loaders verify the checksum at load time and refuse missing, tampered, untracked or out-of-root paths (`backend/inference/model_integrity.py`); `.pth` checkpoints load with `weights_only=True`. After intentionally replacing a model, regenerate the manifest with `sha256sum` (or `Get-FileHash -Algorithm SHA256`).
+
 ### Plant disease model files in `plant-disease/`
 
 | File | Used by | Notes |
 |---|---|---|
 | `best_indian_crop_disease_effnetb2.pth` | `backend/inference/plant_disease_model.py` via sidecar | `tf_efficientnet_b2.ns_jft_in1k` checkpoint (~30 MB); loaded lazily on the first leaf scan |
 | `class_labels.json` | same | Ordered 76 labels (`Crop___Condition`) across 18 crops |
-| `plant_disease.ipynb` | nothing at runtime | Training notebook kept for reference. Its first cell contains a plaintext Kaggle token that should be revoked/rotated and removed before sharing |
+| `plant_disease.ipynb` | nothing at runtime | Training notebook kept for reference. Secret scan confirmed no Kaggle token is stored in it: the first cell only sets an empty `KAGGLE_API_TOKEN` environment placeholder and the datasets are downloaded with the Kaggle CLI. If you run it in Colab, supply your own token through Colab Secrets and never commit it |
 | `last_checkpoint.pth` | nothing | Leftover training checkpoint (~94 MB); safe to delete if disk space matters |
 
 ## Legacy cleanup
@@ -234,10 +246,11 @@ The old Flask app (`backend/app.py`), its static UI (`frontend/`), the legacy-on
 - Single Node instance only. Runtime images are local to the machine and are cleared on restart, so after a restart pages show an "image no longer available" placeholder while all predictions, explanations, history, reports and voice still work. Leaf photos expire the same way; saved leaf scans keep their result, bundled guide and AI crop care guide.
 - Plant disease detection recognises one leaf from 18 crops (76 classes from the bundled notebook). It is a decision aid, not a lab diagnosis or prescription. The AI crop care guide may suggest active ingredients with formulation (no brand names or numeric doses; banned ingredients and numeric-dose cards are dropped server-side), but farmers must follow the printed product label and confirm with a local agriculture officer or Krishi Vigyan Kendra. Unusual crops, multiple leaves or field-wide problems are out of scope. When every AI provider is unavailable the rules guide names no medicine.
 - Leaf camera capture uses the browser camera inside the page, so `http://127.0.0.1`, `http://localhost` or HTTPS is required; plain-HTTP LAN origins show an explanation and keep file upload available.
-- No password reset, email verification or MFA (out of scope for v2).
-- Google Sign-In is implemented and unit-tested with mocked verification; it requires a real `GOOGLE_CLIENT_ID` and browser origin registration to use live.
+- No password reset, email verification or MFA (out of scope for v2). Signed-in users can change their password and delete their account in Settings; the first password for a Google-only account must be created through the Google flow (no email reset).
+- Google Sign-In is implemented and unit-tested with mocked verification; it requires a real `GOOGLE_CLIENT_ID` and browser origin registration in Google Cloud to use live. On the Vercel origin the Google button currently fails with 403 until `https://cropveda-ai.vercel.app` is added to the OAuth client's Authorized JavaScript origins. Google sign-in never auto-links an existing password account: sign in with the password first, then link Google from Settings (and unlink it there while a password exists).
+- Pillow 13.0.0 is the latest PyPI release and carries a reported CVE (GHSA-rr9w-vmjp-9cg9) with no fixed release yet. The app mitigates the exposed path by disabling `ImageMath.eval` and enforcing an explicit pixel cap (25M pixels) before any image decode in `backend/inference/image_safety.py`; upgrade Pillow in `ml_service/requirements.txt` once a patched release is published.
 - Vercel deployment uses the Container Runtime beta, one container for Node + the Python sidecar (2 GB memory / 1 vCPU / 300 s max duration on Hobby; image ~3.5 GB uncompressed). Containers scale down after 5 minutes idle, so the first request afterwards waits ~15–20 s for the sidecar to load models, and `/tmp/cropveda-cache` artifacts do not survive a restart (DB rows do). Request bodies above Vercel's 4.5 MB cap are rejected by the platform before reaching the app, so production sets `UPLOAD_MAX_BYTES=4400000`. Git auto-deploy is not connected; deploy with `vercel deploy --prod` (see [`docs/features/deployment.md`](docs/features/deployment.md)). Other hosts can run the same image; set `NODE_ENV=production`, HTTPS via a reverse proxy, `COOKIE_SECURE=true`, `TRUST_PROXY` and restrict `APP_ORIGIN`.
-- Vercel requires `DATABASE_URL` to use the Supabase transaction pooler (`aws-1-eu-west-1.pooler.supabase.com:6543`, user `postgres.<ref>`) with **no** `sslmode` parameter; `?sslmode=require` makes `pg` verify the certificate fully and fail with `self-signed certificate in certificate chain`.
+- Vercel uses `DATABASE_URL` on the Supabase transaction pooler (`aws-1-eu-west-1.pooler.supabase.com:6543`, user `cropveda_app.<ref>` — a least-privilege role with SELECT/INSERT/UPDATE/DELETE on the seven app tables, no DDL, no `BYPASSRLS`) with **no** `sslmode` parameter, plus `DATABASE_CA_CERT` holding the Supabase Root 2021 CA PEM so `pg` verifies TLS with `rejectUnauthorized: true`. `?sslmode=require` would make `pg` fail with `self-signed certificate in certificate chain`; production refuses to start if a remote database has no CA cert or uses `sslmode=disable/allow/prefer`.
 - When a provider fails or returns invalid JSON the next configured provider is tried; offline rules explanations are used when no AI key is configured or all providers fail. The UI labels the source (`AI-assisted · model` or `Agronomy guide`) and the rules footnote explains when the live AI was unavailable. Rules guides never name medicines or doses.
 - The Python sidecar is single-process and loads models once; a sidecar crash makes analysis/report/voice endpoints return 503 until the Node server is restarted.
 - Weather data needs outbound HTTPS from the Node server to `weather.googleapis.com` and `geocoding-api.open-meteo.com`, and a Google Cloud project with the Weather API enabled and billing/quota available. Weather caches are in-memory and reset on restart. Google's hourly history covers the last 24 hours only; longer history is the CropVeda AI daily log, which grows by one row per day the user opens the Weather page (latest 14 shown). Official public alerts are not available in every country/region — when Google returns 404 for alerts the dashboard quietly shows no official alerts, while advisories are still computed locally. Advisories are decision aids, not official warnings, and there is no minute-by-minute nowcast or rain radar.

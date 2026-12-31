@@ -24,15 +24,23 @@ export function createLogger(config) {
   });
 }
 
+function pathnameOnly(url) {
+  if (typeof url !== 'string') return '';
+  const queryIndex = url.indexOf('?');
+  return queryIndex === -1 ? url : url.slice(0, queryIndex);
+}
+
 export function httpLoggerOptions() {
   return {
     quietReqLogger: true,
     autoLogging: {
-      ignore: (req) => req.url === '/api/health',
+      ignore: (req) => pathnameOnly(req.url) === '/api/health',
     },
     serializers: {
       req(req) {
-        return { id: req.id, method: req.method, url: req.url };
+        // Query strings can carry search text, tokens or user input; keep logs
+        // to the path and never persist query parameters.
+        return { id: req.id, method: req.method, url: pathnameOnly(req.url) };
       },
       res(res) {
         return { statusCode: res.statusCode };

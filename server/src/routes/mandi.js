@@ -8,7 +8,7 @@ import { toMandiAppError } from '../services/mandi.js';
 export function createMandiRouter({ mandi, limiters }) {
   const router = Router();
 
-  router.use('/mandi', requireAuth, limiters.mandi);
+  router.use('/mandi', requireAuth, limiters.mandi, limiters.budgets.mandi);
 
   router.get('/mandi/overview', asyncHandler(async (req, res) => {
     res.set('Cache-Control', 'no-store');

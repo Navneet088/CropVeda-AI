@@ -5,7 +5,7 @@ Base URL (local): `http://127.0.0.1:4000`
 Conventions:
 
 - **Auth** is a server-side session cookie `cropveda.sid` (HttpOnly, SameSite=Lax, 30-day rolling). Obtain it via `/api/auth/register`, `/api/auth/login` or `/api/auth/google`.
-- **CSRF**: every unsafe request (`POST`, `PATCH`, `PUT`, `DELETE`) under `/api` must send the session's `csrfToken` in the `X-CSRF-Token` header. Get the token from `GET /api/auth/session`; it changes after login/register/Google sign-in. A browser `Origin` header, when present, must match the configured app origin; cross-site requests are rejected.
+- **CSRF**: every unsafe request (`POST`, `PATCH`, `PUT`, `DELETE`) under `/api` must send the `csrfToken` from `GET /api/auth/session` in the `X-CSRF-Token` header. Signed-in requests must use the token stored in their session (rotated after login/register/Google sign-in/password change). Signed-out visitors receive a stateless signed token (`v1.<exp>.<nonce>.<sig>`, 2 h TTL) and no session row is created; it is accepted only while signed out. A browser `Origin` header, when present, must match the configured app origin, and `Sec-Fetch-Site: cross-site` is rejected.
 - **Errors** use one shape:
   ```json
   { "error": { "code": "VALIDATION_ERROR", "message": "Please check the highlighted fields.", "fields": { "email": "Enter a valid email address." }, "requestId": 42 } }
@@ -13,20 +13,26 @@ Conventions:
   `fields` appears on validation errors, `requestId` is added by the error handler. Unhandled server errors return 500 `INTERNAL_ERROR` with a generic message. 5xx `AppError` messages are hidden behind that generic apology unless the service explicitly marks a curated, safe message as exposed — currently the Mandi Bhav 503s (`MANDI_KEY_INVALID`, `MANDI_BUSY`, `MANDI_UNAVAILABLE`, `MANDI_NOT_CONFIGURED`).
 - **Ownership**: another user's analysis ID returns 404 `ANALYSIS_NOT_FOUND` and another user's plant scan ID returns 404 `SCAN_NOT_FOUND` (never 403). Unauthenticated `/api/analyses*`, `/api/plant-disease*`, `/api/weather*` and `/api/mandi*` calls return 401 `UNAUTHENTICATED`.
 - **Unknown `/api/*` routes** return 404 `NOT_FOUND` JSON. Non-API `GET` routes serve the SPA (`web/dist/index.html`).
-- **Rate limit** responses are 429 `RATE_LIMITED` with `Retry-After` / standard `RateLimit` headers.
+- **Rate limit** responses are 429 `RATE_LIMITED` with `Retry-After` / standard `RateLimit` headers. Reaching a daily per-user/global feature budget returns 429 `DAILY_LIMIT_REACHED`. When the CPU-heavy concurrency gate is full, requests get 503 `SERVER_BUSY` with `Retry-After: 5`.
+- **Account DTO** (`user`) includes `googleLinked` and `hasPassword` booleans instead of any hash/subject identifiers.
 
 Quick index:
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| GET | `/api/health` | public | DB + ML sidecar readiness |
-| GET | `/api/meta` | public | Static options, languages, AI provider label, Google flag |
+| GET | `/api/health` | public | Readiness boolean (`{ ok }`) for DB + ML sidecar |
+| GET | `/api/meta` | public | Static options, languages, feature flags |
 | GET | `/api/auth/session` | public (cookie) | Current user, CSRF token, Google client ID, runtime config |
 | POST | `/api/auth/register` | CSRF | Create account + session |
 | POST | `/api/auth/login` | CSRF | Password login |
 | POST | `/api/auth/google` | CSRF | Google ID-token login / registration |
 | POST | `/api/auth/logout` | session + CSRF | Destroy session |
 | PATCH | `/api/me` | session + CSRF | Update farmer profile |
+| POST | `/api/me/password` | session + CSRF | Change password (verifies current password, signs out other sessions) |
+| POST | `/api/me/link-google` | session + CSRF | Link Google account (same email, unused subject) |
+| DELETE | `/api/me/link-google` | session + CSRF | Unlink Google (only when a password exists) |
+| GET | `/api/me/export` | session | Download own data as JSON |
+| DELETE | `/api/me` | session + CSRF | Permanently delete account and data |
 | GET | `/api/analyses` | session | Paginated own analyses |
 | GET | `/api/analyses/active` | session | Newest draft, else newest analysis, else null |
 | POST | `/api/analyses` | session + CSRF | Upload soil photo → soil type, Grad-CAM, explanation |
@@ -56,13 +62,10 @@ Quick index:
 
 ### GET `/api/health`
 
-Returns readiness of the database and the Python ML sidecar.
+Readiness probe. `Cache-Control: no-store`. Checks the database and the Python ML sidecar, but returns only a boolean so dependency names/versions are not disclosed.
 
-**200**
-```json
-{ "ok": true, "database": true, "mlService": true, "timestamp": "2026-12-29T15:17:06.487Z" }
-```
-**503** with `ok: false` when the database or sidecar is not ready.
+**200** `{ "ok": true }`
+**503** `{ "ok": false }` when the database or sidecar is not ready.
 
 ### GET `/api/meta`
 
@@ -84,18 +87,17 @@ Returns readiness of the database and the Python ML sidecar.
   "fertilizerClasses": ["Compost", "DAP", "MOP", "NPK", "SSP", "Urea", "Zinc Sulphate"],
   "fertilizerFeatureKeys": ["soilType", "soilPh", "moisture", "..."],
   "voiceLanguages": ["en-IN", "hi-IN", "bn-IN", "ta-IN", "te-IN", "kn-IN", "ml-IN", "mr-IN", "gu-IN", "pa-IN", "od-IN"],
-  "aiProvider": "groq",
   "googleSignInEnabled": false,
   "weatherEnabled": true,
   "mandiEnabled": true
 }
 ```
 
-`aiProvider` is the primary configured provider id: `openai` (`LLM_API_KEY`), `groq` (`GROQ_API_KEY`), `gemini` (`GEMINI_API_KEY` / `Gemini_API_Key`), `sarvam` (`SARVAM_API_KEY`) or `rules` when none is set. Providers are tried in that order with automatic failover. `weatherEnabled` is `true` when a Google Weather API key (`GOOGLE_WEATHER_API_KEY`, or legacy alias `GOOGLE_WETHER_API`) is configured on the server. `mandiEnabled` is `true` when `CEDA_API_KEY` is configured on the server; the key and upstream URLs are never returned.
+The AI provider id is intentionally not exposed on this public endpoint; provider/model names appear only on generated explanations. Providers are tried in order `LLM_API_KEY` → `GROQ_API_KEY` → `GEMINI_API_KEY` (alias `Gemini_API_Key`) → `SARVAM_API_KEY` → deterministic rules, with automatic failover. `weatherEnabled` is `true` when a Google Weather API key (`GOOGLE_WEATHER_API_KEY`, or legacy alias `GOOGLE_WETHER_API`) is configured on the server. `mandiEnabled` is `true` when `CEDA_API_KEY` is configured on the server; the key and upstream URLs are never returned.
 
 ### GET `/api/auth/session`
 
-`Cache-Control: no-store`. Creates an anonymous session/CSRF token if needed.
+`Cache-Control: no-store`. Signed-in: returns the user and session-bound CSRF token. Signed-out: returns a stateless signed CSRF token and does **not** create a session row or set a session cookie.
 
 ```json
 {
@@ -108,6 +110,8 @@ Returns readiness of the database and the Python ML sidecar.
     "farmName": "Godavari block",
     "preferredLanguage": "hi-IN",
     "farmContext": { "cropInputs": { "...": "..." }, "fertilizerInputs": { "...": "..." } },
+    "googleLinked": false,
+    "hasPassword": true,
     "createdAt": "2026-12-29T14:51:10.371Z"
   },
   "csrfToken": "<base64url>",
@@ -148,19 +152,20 @@ Body: `{ "email": "...", "password": "..." }`.
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Missing/invalid fields |
 | 401 | `INVALID_CREDENTIALS` | Wrong email or password, or Google-only account without a password |
-| 429 | `RATE_LIMITED` | Auth limiter (20 per 15 min per IP) |
+| 429 | `RATE_LIMITED` | Auth limiter (20 per 15 min per IP) or per-email failed-login throttle (10 failures / 15 min, persisted in `usage_counters`) |
 
 ### POST `/api/auth/google`
 
 Body: `{ "credential": "<Google ID token>" }`.
 
-**200** `{ "user": {...}, "csrfToken": "<new token>" }`. Creates a passwordless account, links Google to an existing email account, or reuses the linked account.
+**200** `{ "user": {...}, "csrfToken": "<new token>" }`. Creates a passwordless account or reuses the account already linked to that Google subject. It **never** auto-links Google to an existing password account; the user must sign in with their password and link Google from Settings.
 
 | Status | Code | When |
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Credential missing/too short |
 | 401 | `GOOGLE_INVALID` | Token failed verification |
-| 409 | `ACCOUNT_CONFLICT` | Email belongs to a different Google subject or sign-in method conflict |
+| 409 | `GOOGLE_LINK_REQUIRED` | Email belongs to an existing password account with no Google link; sign in with password, then link Google |
+| 409 | `ACCOUNT_CONFLICT` | Email is linked to a different Google subject (or another sign-in method conflict) |
 | 503 | `GOOGLE_UNAVAILABLE` | `GOOGLE_CLIENT_ID` is not configured |
 
 ### POST `/api/auth/logout`
@@ -185,6 +190,52 @@ Requires session. Body (strict; at least one field):
 | Status | Code | When |
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Unknown key, bad value, or empty object |
+
+### POST `/api/me/password`
+
+Requires session + CSRF. Body (strict): `{ "currentPassword": "...", "newPassword": "..." }`. New password follows the registration policy (10–128 chars, letter + number, not a common password).
+
+**200** `{ "success": true, "csrfToken": "<rotated token>" }`. All other sessions for the account are deleted; the current session is regenerated. Use the returned `csrfToken` for subsequent unsafe requests.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | Weak/invalid new password or missing current password |
+| 401 | `INVALID_CURRENT_PASSWORD` | Current password is wrong |
+| 409 | `PASSWORD_NOT_SET` | Account is Google-only and has no password |
+
+### POST `/api/me/link-google`
+
+Requires session + CSRF. Body (strict): `{ "credential": "<Google ID token>" }`. The Google email must match the account email and the Google subject must not be linked to another account.
+
+**200** `{ "user": {...} }` with `googleLinked: true`.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | Credential missing/too short |
+| 401 | `GOOGLE_INVALID` | Token failed verification |
+| 409 | `GOOGLE_EMAIL_MISMATCH` | Google email differs from the account email |
+| 409 | `ACCOUNT_CONFLICT` | Google subject already linked elsewhere / another Google account linked to this user |
+| 503 | `GOOGLE_UNAVAILABLE` | `GOOGLE_CLIENT_ID` is not configured |
+
+### DELETE `/api/me/link-google`
+
+Requires session + CSRF. **200** `{ "user": {...} }` with `googleLinked: false`. Refuses with 409 `LAST_SIGN_IN_METHOD` if the account has no password.
+
+### GET `/api/me/export`
+
+Requires session. Returns `Cache-Control: no-store` and `Content-Disposition: attachment; filename="cropveda-my-data.json"` with `{ exportedAt, account, analyses[], plantScans[], weatherHistory[] }`. Photos/reports are not included (they are never persisted in the database).
+
+### DELETE `/api/me`
+
+Requires session + CSRF. Body (strict): `{ "confirm": "DELETE", "password": "..." }` (`password` is optional for Google-only accounts, required for accounts with a password).
+
+**200** `{ "success": true }`. Deletes the user (cascading analyses, plant scans, weather history), their sessions and usage counters, and removes cached artifacts/leaf photos. Clears the session cookie.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | `confirm` is not `DELETE` |
+| 400 | `PASSWORD_REQUIRED` | Password account but password omitted |
+| 401 | `INVALID_PASSWORD` | Wrong password |
 
 ---
 

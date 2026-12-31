@@ -15,8 +15,10 @@ import threading
 from pathlib import Path
 
 import torch
-from PIL import Image
 from torchvision import transforms
+
+from backend.inference.image_safety import load_rgb_image
+from backend.inference.model_integrity import verify_model_file
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MODEL_DIR = PROJECT_ROOT / "plant-disease"
@@ -46,6 +48,10 @@ def _load_labels() -> list[str]:
         raise PlantDiseaseModelUnavailable("Plant disease class labels could not be read.") from error
     if not labels or not all(isinstance(label, str) and label for label in labels):
         raise PlantDiseaseModelUnavailable("Plant disease class labels are invalid.")
+    try:
+        verify_model_file(LABELS_PATH)
+    except RuntimeError as error:
+        raise PlantDiseaseModelUnavailable("Plant disease class labels failed the integrity check.") from error
     return labels
 
 
@@ -84,7 +90,11 @@ def _load_state() -> dict:
                 num_classes=len(labels),
                 drop_rate=0.3,
             )
-            state_dict = torch.load(MODEL_PATH, map_location="cpu", weights_only=True)
+            state_dict = torch.load(
+                verify_model_file(MODEL_PATH),
+                map_location="cpu",
+                weights_only=True,
+            )
             model.load_state_dict(state_dict, strict=True)
             model.to(_DEVICE)
             model.eval()
@@ -106,8 +116,7 @@ def predict_plant_disease_image(image_path: str) -> dict:
     if not path.is_file():
         raise FileNotFoundError(f"Leaf image not found: {image_path}")
     state = _load_state()
-    with Image.open(path) as image:
-        rgb = image.convert("RGB")
+    rgb = load_rgb_image(path)
     tensor = state["transform"](rgb).unsqueeze(0).to(_DEVICE)
 
     with _INFER_LOCK, torch.inference_mode():

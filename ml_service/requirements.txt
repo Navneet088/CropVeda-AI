@@ -1,17 +1,18 @@
 # Python ML sidecar dependencies (CPU-only).
-# Versions match the verified local environment (Python 3.13, torch CPU wheels).
---extra-index-url https://download.pytorch.org/whl/cpu
+# torch and torchvision are installed from the CPU wheel index in the Dockerfile
+# so the lockfile never trusts a second package index.
+# Versions are pinned to the patched releases verified against OSV.
 
-Flask==3.1.2
+Flask==3.1.3
 numpy==2.2.6
-torch==2.12.1+cpu
-torchvision==0.27.1+cpu
 timm==1.0.32
 scikit-learn==1.9.0
 joblib==1.5.3
 xgboost==3.5.0
 shap==0.54.1
 matplotlib==3.10.8
+# 13.0.0 is the latest PyPI release; ImageMath eval and pixel limits are
+# restricted in backend/inference/image_safety.py until 13.1.0 is published.
 pillow==13.0.0
 grad-cam==1.5.7
 reportlab==5.2.0

@@ -10,13 +10,24 @@ const COMMON_PASSWORDS = new Set([
 
 const emailSchema = z.string().trim().toLowerCase().email('Enter a valid email address.').max(254);
 const passwordSchema = z.string().min(10, 'Password must be at least 10 characters.').max(128, 'Password must be at most 128 characters.');
+const newPasswordSchema = passwordSchema
+  .refine((value) => /[A-Za-z]/.test(value) && /[0-9]/.test(value), 'Password must include at least one letter and one number.')
+  .refine((value) => !COMMON_PASSWORDS.has(value.toLowerCase()), 'Choose a less common password.');
 
 export const registerSchema = z.object({
   fullName: z.string().trim().min(2, 'Enter your full name.').max(120, 'Name must be at most 120 characters.'),
   email: emailSchema,
-  password: passwordSchema
-    .refine((value) => /[A-Za-z]/.test(value) && /[0-9]/.test(value), 'Password must include at least one letter and one number.')
-    .refine((value) => !COMMON_PASSWORDS.has(value.toLowerCase()), 'Choose a less common password.'),
+  password: newPasswordSchema,
+}).strict();
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Enter your current password.').max(128),
+  newPassword: newPasswordSchema,
+}).strict();
+
+export const deleteAccountSchema = z.object({
+  password: z.string().max(128).optional(),
+  confirm: z.literal('DELETE', { message: 'Type DELETE to confirm account deletion.' }),
 }).strict();
 
 export const loginSchema = z.object({

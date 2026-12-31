@@ -7,15 +7,16 @@ Run the whole CropVeda AI app (Node/Express API, built React SPA and the Python 
 ## 2. How it works
 
 - **One image, two processes.** A root [`Dockerfile`](../../Dockerfile) builds a multi-stage image:
-  1. `web` (`node:22-bookworm-slim`): `npm ci` + `npm run build` produces `web/dist`.
-  2. `node-deps` (`node:22-bookworm-slim`): `npm ci --omit=dev` for production Node modules.
-  3. `runtime` (`python:3.13-slim-bookworm`): installs `ca-certificates`, `libgomp1`, `libstdc++6`, creates `/opt/venv` and runs `pip install -r ml_service/requirements.txt` (CPU-only PyTorch wheels + pinned ML/Flask/report/voice packages), copies the Node 22 binary, production node_modules, built SPA, `server/`, `backend/`, `ml_service/`, `models/`, the two runtime files of `plant-disease/`, `schema.sql` and `.env.example`. It runs as non-root user `cropveda` (uid 10001) with `NODE_ENV=production`, `HOST=0.0.0.0`, `PORT=80` and `CMD ["node", "server/src/index.js"]`.
+  1. `web` (`node:22-bookworm-slim`, pinned by digest): `npm ci` + `npm run build` produces `web/dist`.
+  2. `node-deps` (`node:22-bookworm-slim`, same digest): `npm ci --omit=dev` for production Node modules.
+  3. `runtime` (`python:3.13-slim-bookworm`, pinned by digest): installs `ca-certificates`, `libgomp1`, `libstdc++6`, creates `/opt/venv`, installs CPU-only `torch==2.13.0+cpu` and `torchvision==0.28.0+cpu` from the PyTorch CPU index only, then `pip install -r ml_service/requirements.txt` (all remaining packages exact-pinned from PyPI). It copies the Node 22 binary, production node_modules, built SPA, `server/`, `backend/`, `ml_service/`, `models/` (including `checksums.sha256`), the two runtime files of `plant-disease/` and `schema.sql` — **not** `.env.example`. It runs as non-root user `cropveda` (uid 10001) with `NODE_ENV=production`, `HOST=0.0.0.0`, `PORT=80`, thread limits (`ML_TORCH_THREADS=1`, `OMP/MKL/OPENBLAS_NUM_THREADS=1`) and `CMD ["node", "server/src/index.js"]`.
 - **Vercel preset.** [`vercel.json`](../../vercel.json) sets `"framework": "container"` and `"regions": ["dub1"]`. Vercel builds the root Dockerfile as an OCI image and routes all traffic to port 80 ([Container Runtime docs](https://vercel.com/docs/functions/runtimes/container)). `vercel.json` is the source of truth for the framework preset even if `vercel project inspect --json` shows `framework: null`.
 - **Startup inside the container.** `server/src/index.js` loads env from the Vercel project, checks the database, then `ensureMlService()` spawns `python3 -u -m ml_service.server` on `127.0.0.1:5055` with `ML_INTERNAL_TOKEN`. Soil/crop/fertilizer models load at sidecar import; the leaf model loads on the first leaf scan. The Node server listens on port 80 only after the sidecar answers `/health`.
 - **Shared cache directory.** `SOIL_CACHE_DIR=/tmp/cropveda-cache` is passed to both Node (`ArtifactCache`) and the spawned Flask sidecar, so generated Grad-CAM/SHAP images, `leaf.jpg` and `report.pdf` keep the existing path-containment contract. `/tmp` is per-instance and non-persistent.
-- **State lives in Supabase PostgreSQL.** Users, `user_sessions` (connect-pg-simple), analyses, weather log, leaf scans and Mandi cache are in the database, so sessions and history survive container restarts and are shared across instances.
-- **Graceful sidecar fallback.** If the sidecar cannot start, `server/src/index.js` logs `ML sidecar unavailable; continuing without ML services` and keeps serving the app instead of exiting. `/api/health` reports `mlService: false` and ML routes return their normal 503 errors.
-- **Database connection uses the Supabase pooler.** `DATABASE_URL` points at `aws-1-eu-west-1.pooler.supabase.com:6543` (transaction pooler, user `postgres.<project-ref>`, database `postgres`) and deliberately has **no `sslmode` query parameter**. With `?sslmode=require`, `pg`/`pg-connection-string` treats it as `verify-full` and the connection fails with `self-signed certificate in certificate chain`. Without it, `db.js` `sslConfigFor()` passes `{ rejectUnauthorized: false }` and the pool connects. The direct `db.<ref>.supabase.co` host is IPv6-only and flaky on IPv4 networks.
+- **State lives in Supabase PostgreSQL.** Users, `user_sessions` (connect-pg-simple), analyses, weather log, leaf scans, Mandi cache and daily usage/budget counters (`usage_counters`) are in the database, so sessions, history and limits survive container restarts and are shared across instances.
+- **Graceful sidecar fallback.** If the sidecar cannot start, `server/src/index.js` logs `ML sidecar unavailable; continuing without ML services` and keeps serving the app instead of exiting. `/api/health` returns 503 `{"ok":false}` (no dependency details) and ML routes return their normal 503 errors.
+- **Database connection uses the Supabase pooler as a least-privilege role with verified TLS.** `DATABASE_URL` points at `aws-1-eu-west-1.pooler.supabase.com:6543` (transaction pooler, user `cropveda_app.<project-ref>`, database `postgres`) with **no `sslmode` query parameter**, and `DATABASE_CA_CERT` holds the Supabase Root 2021 CA PEM (single line with literal `\n`). `db.js` `sslConfigFor()` uses `{ rejectUnauthorized: true, ca }`; production refuses to start if the remote DB has no CA cert or uses `sslmode=disable/allow/prefer`. The `cropveda_app` role can only SELECT/INSERT/UPDATE/DELETE on the seven app tables (no DDL, no `BYPASSRLS`, 15 s statement timeout); role setup SQL is in `docs/DATABASE.md`. `ADMIN_DATABASE_URL` is used only locally for `npm run db:setup` and is not set on Vercel. Do not use `?sslmode=require`: `pg` treats it as verify-full without the custom CA and fails with `self-signed certificate in certificate chain`. The direct `db.<ref>.supabase.co` host is IPv6-only and flaky on IPv4 networks.
+- **Security hardening in the image.** Model artifacts are verified against `models/checksums.sha256` before loading (`weights_only=True` for `.pth`); the sidecar caps image pixels at 25M and disables `ImageMath.eval`; ReportLab dynamic text is XML-escaped; public `/api/health` returns only `{ ok }` and `/api/meta` omits the AI provider id; session cookies use a 30-day absolute cap; feature budgets/login throttling live in `usage_counters` and the CPU concurrency gate defaults to 2.
 - **Reverse proxy settings.** `TRUST_PROXY=1`, `COOKIE_SECURE=true`, `NODE_ENV=production`, `APP_ORIGIN=https://cropveda-ai.vercel.app` so `req.secure`, the `Secure` session cookie, CSRF Origin checks and IP rate limits work behind Vercel's proxy.
 - **Upload cap.** Vercel Functions reject request bodies above 4.5 MB before they reach the container, so production sets `UPLOAD_MAX_BYTES=4400000` (just under 4.5 MB). The app's own 413 `PAYLOAD_TOO_LARGE` error is returned instead of a platform error for uploads between 4.4 MB and 5 MB; the default 5 MB limit stays in local development.
 - **CSP/static files unchanged.** Express serves `web/dist` with Helmet CSP, HSTS and long-lived immutable asset caching; the React app calls only same-origin `/api` routes.
@@ -26,13 +27,15 @@ Container limits that matter (Vercel Hobby): 2 GB memory / 1 vCPU, 300 s functio
 
 | File | Role |
 |---|---|
-| `Dockerfile` | Three-stage image build (web build, production Node deps, runtime with Node 22 + Python 3.13 venv + models) |
-| `.dockerignore` | Excludes `.env`, `node_modules`, `web/dist`, `runtime`, `.git`, `plant-disease/last_checkpoint.pth`, tests, docs, logs from the Docker build context |
+| `Dockerfile` | Three-stage image build with base images pinned by digest (web build, production Node deps, runtime with Node 22 + Python 3.13 venv + models); CPU torch/torchvision pinned from the PyTorch CPU index |
+| `.dockerignore` | Excludes `.env`, `node_modules`, `web/dist`, `runtime`, `.git`, `.github`, `plant-disease/last_checkpoint.pth`, tests, docs, logs from the Docker build context |
 | `vercel.json` | Container framework preset and `dub1` region |
-| `ml_service/requirements.txt` | Pinned CPU-only Python dependencies used by the Docker build (`--extra-index-url https://download.pytorch.org/whl/cpu`) |
-| `server/src/index.js` | Continues without the ML sidecar when it cannot start (warning log); otherwise unchanged boot, graceful shutdown |
+| `ml_service/requirements.txt` | Exact-pinned Python dependencies (Flask, numpy, timm, scikit-learn, xgboost, shap, matplotlib, Pillow, grad-cam, reportlab, sarvamai, python-dotenv); torch/torchvision are installed separately from the PyTorch CPU index |
+| `models/checksums.sha256` | SHA-256 manifest for all model files + leaf labels; verified in `backend/inference/model_integrity.py` before loading |
+| `server/src/index.js` | Continues without the ML sidecar when it cannot start (warning log); otherwise unchanged boot, graceful shutdown, checks `usage_counters` at startup |
 | `.gitignore` | Ignores `.vercel/` and Vercel's env files (`.env*`) |
-| `server/src/config.js`, `server/src/db.js`, `server/src/services/sidecar.js` | Read Vercel env vars, TLS selection for the pooler, sidecar spawn on `127.0.0.1:5055` with `SOIL_CACHE_DIR` |
+| `server/src/config.js`, `server/src/db.js`, `server/src/services/sidecar.js` | Read Vercel env vars, `DATABASE_CA_CERT` normalization and verified TLS selection for the pooler, sidecar spawn on `127.0.0.1:5055` with `SOIL_CACHE_DIR` and thread limits |
+| `.github/workflows/security.yml` | CI: lint, i18n check, frontend build, `npm audit --omit=dev`, pytest |
 | `docs/features/deployment.md` | This document |
 
 ## 4. How to deploy
@@ -46,7 +49,8 @@ npx --yes vercel@latest link --project cropveda-ai
 npx --yes vercel@latest project update cropveda-ai --framework container
 
 # Production environment variables (run once per variable; values are never committed)
-npx --yes vercel@latest env add DATABASE_URL --environment production --value "<pooler URL without sslmode>"
+npx --yes vercel@latest env add DATABASE_URL --environment production --value "<cropveda_app pooler URL without sslmode>"
+npx --yes vercel@latest env add DATABASE_CA_CERT --environment production --value "$(awk 'BEGIN{ORS=\"\\\\n\"} {print}' supabase-root-2021-ca.pem)"
 # ...repeat for every variable in the table below
 
 # Build the image on Vercel, deploy and alias production
@@ -57,8 +61,9 @@ Vercel CLI environment variables used in production (all names, no values):
 
 | Variable | Value / note |
 |---|---|
-| `DATABASE_URL` | Supabase transaction pooler `postgresql://postgres.<ref>:<url-encoded-password>@aws-1-eu-west-1.pooler.supabase.com:6543/postgres` — no `sslmode` parameter |
-| `SESSION_SECRET`, `ML_INTERNAL_TOKEN` | Same random secrets as local `.env` (length rules unchanged) |
+| `DATABASE_URL` | Supabase transaction pooler for the least-privilege role: `postgresql://cropveda_app.<ref>:<url-encoded-password>@aws-1-eu-west-1.pooler.supabase.com:6543/postgres` — no `sslmode` parameter |
+| `DATABASE_CA_CERT` | Supabase Root 2021 CA certificate PEM as a single line with literal `\n` separators; required for verified TLS in production |
+| `SESSION_SECRET`, `ML_INTERNAL_TOKEN` | Same random secrets as local `.env` (length rules unchanged); `SESSION_SECRET` also signs stateless anonymous CSRF tokens |
 | `APP_ORIGIN` | `https://cropveda-ai.vercel.app` (must exactly match the browser origin) |
 | `NODE_ENV`, `TRUST_PROXY`, `COOKIE_SECURE` | `production`, `1`, `true` |
 | `SOIL_CACHE_DIR` | `/tmp/cropveda-cache` |
@@ -72,14 +77,15 @@ Check a deployment: `npx --yes vercel@latest inspect <deployment-url> --json`, `
 
 ```bash
 docker build -t cropveda-ai:local .
-# .env.prod-local: local .env values with pooler DATABASE_URL (no sslmode),
-# PORT=8080, HOST=0.0.0.0, APP_ORIGIN=http://localhost:8080,
-# COOKIE_SECURE=false, TRUST_PROXY=0, SOIL_CACHE_DIR=/tmp/cropveda-cache,
-# ML_SERVICE_AUTOSTART=true, ML_SERVICE_URL=http://127.0.0.1:5055
+# .env.prod-local: local .env values with the cropveda_app pooler DATABASE_URL
+# (no sslmode), DATABASE_CA_CERT, NODE_ENV=production, PORT=8080, HOST=0.0.0.0,
+# APP_ORIGIN=http://localhost:8080, COOKIE_SECURE=false, TRUST_PROXY=0,
+# SOIL_CACHE_DIR=/tmp/cropveda-cache, ML_SERVICE_AUTOSTART=true,
+# ML_SERVICE_URL=http://127.0.0.1:5055
 docker run --rm --name cropveda-test --env-file .env.prod-local -p 8080:8080 cropveda-ai:local
 ```
 
-`/api/health` returned `{"ok":true,"database":true,"mlService":true}` in this setup.
+`/api/health` returns `{"ok":true}` in this setup. Because `NODE_ENV=production` requires a CA for a remote database, include `DATABASE_CA_CERT` (or point at a local Postgres).
 
 ## 5. Configuration notes
 
@@ -90,7 +96,8 @@ docker run --rm --name cropveda-test --env-file .env.prod-local -p 8080:8080 cro
 
 ## 6. Errors and edge cases
 
-- **`FUNCTION_INVOCATION_FAILED` with `self-signed certificate in certificate chain`** — `DATABASE_URL` contained `sslmode=require`. Remove the query parameter from the pooler URL and redeploy (env changes require a new deployment).
+- **`FUNCTION_INVOCATION_FAILED` with `self-signed certificate in certificate chain`** — either `DATABASE_URL` contained `sslmode=require`, or `DATABASE_CA_CERT` was missing/wrong. Remove the query parameter from the pooler URL, set `DATABASE_CA_CERT` to the Supabase Root 2021 CA PEM (single line with literal `\n`) and redeploy (env changes require a new deployment).
+- **`DATABASE_CA_CERT is required in production for a remote database`** — production boot check rejected a remote DB without CA verification. Add `DATABASE_CA_CERT` and redeploy. **`permission denied for table ...`** — the `cropveda_app` role lacks a grant after a schema change; re-run the grants in `docs/DATABASE.md` (or run `db:setup` with `ADMIN_DATABASE_URL` locally).
 - **Env var changes do not apply to existing deployments** — run `vercel deploy --prod --force` after editing env vars.
 - **First request after idle is slow** — containers scale down after 5 minutes without traffic. In the first production start the logs showed: artifact cache ready, sidecar spawn, sidecar ready 15.6 s later, server listening (~16 s cold start). Subsequent requests were 0.2–1.5 s (ML calls 2–11 s).
 - **Temporary artifacts are lost on scale-down/restart** — `/tmp/cropveda-cache` is not shared. Grad-CAM/SHAP images, cached leaf photos and generated `report.pdf` return the normal expired/404 state until regenerated; predictions, explanations, history and voice still work because they are in PostgreSQL or recomputed.
@@ -102,11 +109,35 @@ docker run --rm --name cropveda-test --env-file .env.prod-local -p 8080:8080 cro
 
 ## 7. Tests and verification
 
-Verified on 2026-12-31 against `https://cropveda-ai.vercel.app` (deployment `dpl_E3GriGRVEoKZaRn4VF4kvLygzZ3Z`, region `dub1`, memory 2048 MB, timeout 300 s, runtime `container`):
+### Security remediation redeploy (2026-12-31, deployment `dpl_C1M2Fn21yN9Tope8DeTJBhPJwfRK`)
+
+Redeployed with the least-privilege `cropveda_app` pooler `DATABASE_URL`, `DATABASE_CA_CERT` (Supabase Root 2021 CA), and all audit fixes. Automated live smoke: **14/14 checks passed**.
 
 | Check | Result |
 |---|---|
-| `GET /api/health` | 200 `{"ok":true,"database":true,"mlService":true}` |
+| `GET /api/health` | 200 `{"ok":true}` (single key, `Cache-Control: no-store`) |
+| `/` and `/privacy` | 200 app HTML; CSP (`default-src 'self'`, `script-src 'self'`, no `unsafe-eval`), HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` present |
+| `GET /api/meta` | 200; keys `soilClasses, cropLabels, categoricalOptions, fertilizerClasses, fertilizerFeatureKeys, voiceLanguages, googleSignInEnabled, weatherEnabled, mandiEnabled` — no `aiProvider` |
+| Anonymous `GET /api/auth/session` | 200 with stateless `v1.<exp>.<nonce>.<sig>` CSRF token, `user: null`, `maxUploadBytes: 4400000`, **no `Set-Cookie`** |
+| Anonymous CSRF enforcement | Register without token → 403 `CSRF_TOKEN_INVALID`; with stateless token and invalid body → 400 `VALIDATION_ERROR` |
+| Register QA user | 201, cookie flags `HttpOnly+Secure+SameSite=Lax`, `hasPassword: true`, `googleLinked: false` |
+| Second-session login + password change | Wrong current password → 401 `INVALID_CURRENT_PASSWORD`; correct change → 200 with rotated CSRF; old CSRF → 403; other session → 401 |
+| `GET /api/me/export` | 200, `Content-Disposition: attachment; filename="cropveda-my-data.json"`, `no-store`, arrays `analyses`/`plantScans`/`weatherHistory`, no password hash |
+| Google link/unlink | Fake Google credential → 401 `GOOGLE_TOKEN_INVALID` (server-side verification reached); `DELETE /api/me/link-google` with password → 200 `googleLinked: false` |
+| Soil analysis | 201 in 2.3 s (sidecar model checksum verification + upload + daily budget + concurrency gate all exercised) |
+| Plant disease scan | 201 in 4.3 s (lazy EfficientNet-B2 load with checksum verification) |
+| Account deletion | Wrong `confirm` → 400; wrong password → 401; correct `DELETE` → 200; session user null; subsequent login with deleted credentials → 401 |
+| DB role & TLS | Production boot succeeds through `cropveda_app.<ref>@...pooler.supabase.com:6543` with `rejectUnauthorized: true` CA verification; local role verification confirmed DDL denied and `rolsuper`/`rolbypassrls` false |
+
+Still externally blocked: live Google Sign-In button on the Vercel origin (Google 403 until the origin is registered in Google Cloud Console). Temporary QA user was deleted by the test flow itself.
+
+### Initial deployment verification (2026-12-31, deployment `dpl_E3GriGRVEoKZaRn4VF4kvLygzZ3Z`)
+
+Verified on 2026-12-31 against `https://cropveda-ai.vercel.app` (deployment `dpl_E3GriGRVEoKZaRn4VF4kvLygzZ3Z`, region `dub1`, memory 2048 MB, timeout 300 s, runtime `container`). Notes: `/api/health` returned the older verbose shape at that time; the security redeploy now returns `{"ok":true}`. The DB then connected with permissive TLS as `postgres`; production now uses `cropveda_app` + verified CA TLS.
+
+| Check | Result |
+|---|---|
+| `GET /api/health` | 200 `{"ok":true,"database":true,"mlService":true}` (pre-hardening shape) |
 | `GET /`, `/login`, `/signup`, `/fertilizer` with browser navigation headers | 200 app HTML (title "CropVeda AI — soil, crop & weather advisory"), no Vercel SSO page; CSP and HSTS headers present |
 | Static assets referenced by `index.html` | 200, `cache-control: public, max-age=31536000, immutable` |
 | `GET /api/meta`, `GET /api/auth/session` | 200; meta lists model labels; session returns CSRF token, Google client ID and runtime config with `maxUploadBytes: 4400000` |
@@ -128,7 +159,7 @@ Temporary QA accounts (`qa.*@example.com`) created during verification were dele
 
 Not verified live: Google Sign-In (needs the Vercel origin in Google Cloud OAuth origins), browser camera capture on the Vercel HTTPS origin (HTTPS satisfies `getUserMedia`; local browser verification is in `docs/REQUIREMENTS.md`), and sidecar-unavailable fallback on Vercel itself (the container ran the sidecar successfully; the fallback is in `server/src/index.js`).
 
-Automated checks after the deployment changes (2026-12-31): `npm run lint` clean, `npm run build` succeeds (pre-existing >500 kB chunk warning only), `node web/scripts/check-i18n.mjs` reports 1,227 keys / 828 literal `t()` calls across 45 files, focused non-DB Node tests 100/100 pass.
+Automated checks after the security remediation (2026-12-31): `npm run lint` clean, `npm run build` succeeds (pre-existing >500 kB chunk warning only), `node web/scripts/check-i18n.mjs` reports 1,300 keys / 889 literal `t()` calls across 47 files, full `npm test` 161/161 pass, `npm run test:py` 28 pass, `npm audit --omit=dev` 0 vulnerabilities.
 
 ## 8. Known limits and next steps
 

@@ -1,5 +1,7 @@
+import re
 from pathlib import Path
 from datetime import datetime
+from xml.sax.saxutils import escape
 from reportlab.lib.pagesizes import A4
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
@@ -17,6 +19,13 @@ from reportlab.platypus import (
 )
 
 BASE_DIR = Path(__file__).resolve().parents[2]
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _esc(value):
+    """Escape text for ReportLab Paragraph mini-HTML and drop control chars."""
+    text = _CONTROL_CHARS.sub("", str(value))
+    return escape(text, {'"': "&quot;", "'": "&apos;"})
 
 
 def _value(data, key, default="N/A"):
@@ -399,12 +408,12 @@ def generate_soil_health_report(data, output_path):
         [
             [
                 Paragraph(
-                    f"<b>{health_score}</b><br/><font size='8'>/ 100</font>",
+                    f"<b>{_esc(health_score)}</b><br/><font size='8'>/ 100</font>",
                     styles["Score"]
                 ),
                 Paragraph(
                     f"<b>Overall Status</b><br/>"
-                    f"<font color='{_health_color(health_status).hexval()}'>{health_status}</font>",
+                    f"<font color='{_health_color(health_status).hexval()}'>{_esc(health_status)}</font>",
                     styles["NormalCustom"]
                 )
             ]
@@ -431,7 +440,7 @@ def generate_soil_health_report(data, output_path):
     story.append(Spacer(1, 6))
 
     if deficiencies:
-        deficiency_text = ", ".join(str(x) for x in deficiencies)
+        deficiency_text = _esc(", ".join(str(x) for x in deficiencies))
         story.append(
             Paragraph(
                 f"<b>Deficiencies detected:</b> {deficiency_text}",

@@ -1,6 +1,7 @@
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig, getAiProviderLabel } from '../src/config.js';
+import { sslConfigFor } from '../src/db.js';
 
 const BASE_ENV = {
   NODE_ENV: 'development',
@@ -38,6 +39,54 @@ describe('loadConfig', () => {
     assert.equal(config.appOrigin, 'https://soil.example.org');
     assert.deepEqual([...config.allowedOrigins], ['https://soil.example.org']);
     assert.equal(config.logLevel, 'info');
+  });
+
+  test('production remote databases require verified TLS and a CA certificate', () => {
+    const production = {
+      ...BASE_ENV,
+      NODE_ENV: 'production',
+      APP_ORIGIN: 'https://soil.example.org',
+      DATABASE_URL: 'postgresql://user:pass@db.example.org:5432/postgres',
+    };
+    assert.throws(() => loadConfig(production), /DATABASE_CA_CERT is required/);
+    for (const mode of ['disable', 'allow', 'prefer']) {
+      assert.throws(
+        () => loadConfig({ ...production, DATABASE_URL: `${production.DATABASE_URL}?sslmode=${mode}`, DATABASE_CA_CERT: '-----BEGIN CERTIFICATE-----\\ncert' }),
+        /must require TLS/,
+      );
+    }
+    const withCa = loadConfig({
+      ...production,
+      DATABASE_CA_CERT: '-----BEGIN CERTIFICATE-----\\ncert\\n-----END CERTIFICATE-----',
+    });
+    assert.match(withCa.databaseCaCert, /^-----BEGIN CERTIFICATE-----\ncert\n-----END CERTIFICATE-----\n$/);
+    // Local production databases (for example a container with a local Postgres) do not need a remote CA.
+    assert.doesNotThrow(() => loadConfig({ ...production, DATABASE_URL: 'postgresql://user:pass@127.0.0.1:5432/postgres' }));
+  });
+
+  test('sslConfigFor fails closed for verified remote connections', () => {
+    const ca = '-----BEGIN CERTIFICATE-----\ncert\n-----END CERTIFICATE-----\n';
+    assert.throws(
+      () => sslConfigFor('postgresql://u:p@db.example.org:5432/postgres', '', { requireVerified: true }),
+      /DATABASE_CA_CERT is required/,
+    );
+    assert.throws(
+      () => sslConfigFor('postgresql://u:p@db.example.org:5432/postgres?sslmode=disable', ca, { requireVerified: true }),
+      /must require TLS/,
+    );
+    assert.deepEqual(
+      sslConfigFor('postgresql://u:p@db.example.org:5432/postgres', ca, { requireVerified: true }),
+      { rejectUnauthorized: true, ca },
+    );
+    assert.deepEqual(
+      sslConfigFor('postgresql://u:p@db.example.org:5432/postgres?sslmode=require', ca, { requireVerified: true }),
+      { rejectUnauthorized: true, ca },
+    );
+    assert.deepEqual(
+      sslConfigFor('postgresql://u:p@db.example.org:5432/postgres', '', { requireVerified: false }),
+      { rejectUnauthorized: false },
+    );
+    assert.equal(sslConfigFor('postgresql://u:p@127.0.0.1:5432/postgres', ''), undefined);
   });
 
   test('test environment silences logs', () => {

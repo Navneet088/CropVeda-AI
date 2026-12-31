@@ -28,13 +28,20 @@ from werkzeug.exceptions import HTTPException  # noqa: E402
 
 from backend.inference import explainability, fertilizer_model as fert, plant_disease_model as plant_disease, shap_explainability  # noqa: E402
 from backend.inference.crop_model import crop_model  # noqa: E402
+from backend.inference.image_safety import load_rgb_image  # noqa: E402
 from backend.inference.soil_model import CLASS_NAMES, device, model as soil_model, transform  # noqa: E402
 from backend.report.report_generator import generate_soil_health_report  # noqa: E402
 from backend.sarvam_voice import SUPPORTED_LANGUAGES, generate_voice, translate_report  # noqa: E402
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
-from PIL import Image  # noqa: E402
+
+# Keep PyTorch from spawning a full core set inside the constrained container.
+try:
+    torch.set_num_threads(max(1, int(os.environ.get("ML_TORCH_THREADS", "1"))))
+    torch.set_num_interop_threads(1)
+except Exception:  # pragma: no cover - already initialised or unsupported
+    pass
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [ml] %(message)s")
 log = logging.getLogger("cropveda.ml")
@@ -122,15 +129,10 @@ def _handle_unexpected(error: Exception):
 
 @app.get("/health")
 def health():
-    return jsonify({
-        "ok": True,
-        "device": str(device),
-        "soilClasses": list(CLASS_NAMES),
-        "cropClasses": [str(c) for c in crop_model.classes_],
-        "fertilizerClasses": [str(c) for c in fert.target_encoder.classes_],
-        "plantDiseaseAvailable": plant_disease.is_available(),
-        "voiceConfigured": bool(os.environ.get("SARVAM_API_KEY")),
-    })
+    # Unauthenticated liveness probe: never reveal device, classes or config.
+    response = jsonify({"ok": True})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.post("/soil")
@@ -140,8 +142,7 @@ def soil():
     output_dir = _cache_path(body.get("output_dir"))
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    with Image.open(image_path) as image:
-        rgb = image.convert("RGB")
+    rgb = load_rgb_image(image_path)
     tensor = transform(rgb).unsqueeze(0).to(device)
 
     with torch.no_grad():

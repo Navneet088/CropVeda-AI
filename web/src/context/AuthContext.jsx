@@ -134,6 +134,54 @@ export function AuthProvider({ children }) {
     return data.user;
   }, []);
 
+  const changePassword = useCallback(async ({ currentPassword, newPassword }) => {
+    const data = await apiRequest('/me/password', {
+      method: 'POST',
+      body: { currentPassword, newPassword },
+    });
+    setState((previous) => {
+      if (!data.csrfToken) return previous;
+      setCsrfToken(data.csrfToken);
+      return { ...previous, csrfToken: data.csrfToken };
+    });
+    return data;
+  }, []);
+
+  const linkGoogle = useCallback(async (credential) => {
+    const data = await apiRequest('/me/link-google', { method: 'POST', body: { credential } });
+    setState((previous) => ({ ...previous, user: data.user }));
+    return data.user;
+  }, []);
+
+  const unlinkGoogle = useCallback(async () => {
+    const data = await apiRequest('/me/link-google', { method: 'DELETE' });
+    setState((previous) => ({ ...previous, user: data.user }));
+    return data.user;
+  }, []);
+
+  const exportData = useCallback(async () => {
+    const data = await apiRequest('/me/export', { retry: false });
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'cropveda-my-data.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    return data;
+  }, []);
+
+  const deleteAccount = useCallback(async ({ password } = {}) => {
+    const body = { confirm: 'DELETE' };
+    if (password) body.password = password;
+    await apiRequest('/me', { method: 'DELETE', body });
+    await refreshSession().catch(() => {
+      setState((previous) => ({ ...previous, user: null }));
+    });
+  }, [refreshSession]);
+
   const value = useMemo(
     () => ({
       ...state,
@@ -142,9 +190,27 @@ export function AuthProvider({ children }) {
       loginWithGoogle,
       logout,
       updateProfile,
+      changePassword,
+      linkGoogle,
+      unlinkGoogle,
+      exportData,
+      deleteAccount,
       refreshSession,
     }),
-    [state, login, register, loginWithGoogle, logout, updateProfile, refreshSession],
+    [
+      state,
+      login,
+      register,
+      loginWithGoogle,
+      logout,
+      updateProfile,
+      changePassword,
+      linkGoogle,
+      unlinkGoogle,
+      exportData,
+      deleteAccount,
+      refreshSession,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

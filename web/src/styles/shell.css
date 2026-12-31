@@ -507,6 +507,10 @@
   color: var(--green);
 }
 
+.auth-privacy-row {
+  font-size: 13px;
+}
+
 /* -------------------------------- Mobile nav ------------------------------- */
 
 @media (max-width: 1000px) {

@@ -6,6 +6,7 @@ from PIL import Image
 from pytorch_grad_cam import GradCAM
 from pytorch_grad_cam.utils.image import show_cam_on_image
 from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
+from backend.inference.image_safety import load_rgb_image
 from backend.inference.soil_model import model, transform, CLASS_NAMES, device
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
@@ -14,7 +15,7 @@ EXPLANATION_DIR = os.path.join(BASE_DIR, "uploads", "explanations")
 target_layers = [model.layer4[-1]]
 
 def generate_gradcam(image_path, output_dir=None):
-    image = Image.open(image_path).convert("RGB")
+    image = load_rgb_image(image_path)
     original_image = np.array(image.resize((224, 224))).astype(np.float32) / 255.0
     input_tensor = transform(image).unsqueeze(0).to(device)
 

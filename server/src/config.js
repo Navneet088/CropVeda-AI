@@ -13,6 +13,9 @@ export const SUPPORTED_LANGUAGES = [
 ];
 
 const DEFAULT_RATE_LIMITS = {
+  session: { windowMs: 15 * 60 * 1000, limit: 120 },
+  api: { windowMs: 15 * 60 * 1000, limit: 1200 },
+  account: { windowMs: 15 * 60 * 1000, limit: 60 },
   auth: { windowMs: 15 * 60 * 1000, limit: 20 },
   register: { windowMs: 60 * 60 * 1000, limit: 10 },
   analysis: { windowMs: 15 * 60 * 1000, limit: 30 },
@@ -22,6 +25,43 @@ const DEFAULT_RATE_LIMITS = {
   weather: { windowMs: 15 * 60 * 1000, limit: 90 },
   mandi: { windowMs: 15 * 60 * 1000, limit: 60 },
 };
+
+// Persistent daily spends for features that call paid upstream APIs or CPU-heavy
+// models. User limits stop one account from draining the shared budget; global
+// limits cap the total spend across every account per UTC day.
+const DEFAULT_BUDGETS = {
+  ai: { userPerDay: 80, globalPerDay: 2500 },
+  voice: { userPerDay: 20, globalPerDay: 300 },
+  weather: { userPerDay: 300, globalPerDay: 5000 },
+  mandi: { userPerDay: 200, globalPerDay: 3000 },
+};
+
+function normalizePem(raw) {
+  let text = String(raw || '').trim();
+  if (!text) return '';
+  if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
+    text = text.slice(1, -1).trim();
+  }
+  // Single-line environment values (Vercel dashboard, CI secrets) often carry
+  // literal \n sequences instead of real newlines.
+  if (text.includes('\\n')) text = text.replace(/\\n/g, '\n');
+  return `${text}\n`;
+}
+
+function remoteDatabaseTls(databaseUrl) {
+  try {
+    const parsed = new URL(databaseUrl);
+    const local = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsed.hostname);
+    if (local) return { remote: false, insecure: false };
+    const mode = parsed.searchParams.get('sslmode');
+    return {
+      remote: true,
+      insecure: mode === 'disable' || mode === 'allow' || mode === 'prefer',
+    };
+  } catch {
+    return { remote: false, insecure: false };
+  }
+}
 
 function intFromEnv(env, name, fallback, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {
   const raw = env[name];
@@ -71,6 +111,23 @@ export function loadConfig(env = process.env) {
   if (sessionSecret.length < 32) throw new Error('SESSION_SECRET must be at least 32 characters.');
   if (mlInternalToken.length < 16) throw new Error('ML_INTERNAL_TOKEN must be at least 16 characters.');
 
+  const databaseCaCert = normalizePem(env.DATABASE_CA_CERT);
+  const databaseTls = remoteDatabaseTls(databaseUrl);
+  if (isProd && databaseTls.remote && databaseTls.insecure) {
+    throw new Error('DATABASE_URL must require TLS (remove sslmode=disable/allow/prefer) in production.');
+  }
+  if (isProd && databaseTls.remote && !databaseCaCert) {
+    throw new Error('DATABASE_CA_CERT is required in production for a remote database.');
+  }
+
+  const sessionIdleDays = intFromEnv(env, 'SESSION_IDLE_DAYS', 7, { min: 1, max: 60 });
+  const sessionAbsoluteDays = intFromEnv(env, 'SESSION_ABSOLUTE_DAYS', 30, { min: 1, max: 365 });
+
+  const budget = (prefix, defaults) => ({
+    userPerDay: intFromEnv(env, `${prefix}_USER_DAILY_LIMIT`, defaults.userPerDay, { min: 1, max: 1000000 }),
+    globalPerDay: intFromEnv(env, `${prefix}_GLOBAL_DAILY_LIMIT`, defaults.globalPerDay, { min: 1, max: 10000000 }),
+  });
+
   const mlPort = intFromEnv(env, 'ML_SERVICE_PORT', 5055, { min: 1, max: 65535 });
   const ttlMinutes = intFromEnv(env, 'ARTIFACT_TTL_MINUTES', 30, { min: 1, max: 1440 });
   const maxUploadBytes = intFromEnv(env, 'UPLOAD_MAX_BYTES', 5 * 1024 * 1024, { min: 1024, max: 25 * 1024 * 1024 });
@@ -92,10 +149,20 @@ export function loadConfig(env = process.env) {
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
     logLevel: env.LOG_LEVEL || (nodeEnv === 'test' ? 'silent' : 'info'),
     databaseUrl,
-    databaseCaCert: env.DATABASE_CA_CERT || '',
+    databaseCaCert,
     sessionSecret,
-    sessionMaxAgeMs: 30 * 24 * 60 * 60 * 1000,
+    sessionMaxAgeMs: sessionIdleDays * 24 * 60 * 60 * 1000,
+    sessionAbsoluteMs: sessionAbsoluteDays * 24 * 60 * 60 * 1000,
     cookieSecure: boolFromEnv(env, 'COOKIE_SECURE', isProd),
+    loginFailureLimit: intFromEnv(env, 'LOGIN_FAILURE_LIMIT', 10, { min: 2, max: 1000 }),
+    loginFailureWindowMs: intFromEnv(env, 'LOGIN_FAILURE_WINDOW_MINUTES', 15, { min: 1, max: 1440 }) * 60 * 1000,
+    budgets: {
+      ai: budget('AI', DEFAULT_BUDGETS.ai),
+      voice: budget('VOICE', DEFAULT_BUDGETS.voice),
+      weather: budget('WEATHER', DEFAULT_BUDGETS.weather),
+      mandi: budget('MANDI', DEFAULT_BUDGETS.mandi),
+    },
+    expensiveConcurrency: intFromEnv(env, 'EXPENSIVE_CONCURRENCY', 2, { min: 1, max: 16 }),
     webDist: path.join(ROOT_DIR, 'web', 'dist'),
     schemaPath: path.join(ROOT_DIR, 'schema.sql'),
     upload: { maxBytes: maxUploadBytes },

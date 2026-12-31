@@ -99,7 +99,7 @@ function dailyLogDto(row) {
 export function createWeatherRouter({ db, weather, ai, logger, limiters }) {
   const router = Router();
 
-  router.use('/weather', requireAuth, limiters.weather);
+  router.use('/weather', requireAuth, limiters.weather, limiters.budgets.weather);
 
   async function loadUserLocation(userId) {
     const result = await db.query(
@@ -298,7 +298,7 @@ export function createWeatherRouter({ db, weather, ai, logger, limiters }) {
   // Weather field note (AI with rules fallback, not stored)
   // -------------------------------------------------------------------------
 
-  router.post('/weather/explanation', limiters.ai, asyncHandler(async (req, res) => {
+  router.post('/weather/explanation', limiters.ai, limiters.budgets.ai, asyncHandler(async (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (!weather.configured) throw serviceUnavailable('WEATHER_NOT_CONFIGURED', NOT_CONFIGURED);
     const { location } = await loadUserLocation(req.session.userId);

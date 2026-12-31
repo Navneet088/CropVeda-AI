@@ -1,7 +1,7 @@
 -- CropVeda AI schema (PostgreSQL 14+)
 -- Safe to run more than once. Apply with: npm run db:setup
--- Tables: users, user_sessions, analyses, weather_daily_history, plant_disease_scans
--- and mandi_price_cache.
+-- Tables: users, user_sessions, analyses, weather_daily_history, plant_disease_scans,
+-- mandi_price_cache and usage_counters.
 
 -- ---------------------------------------------------------------------------
 -- Application tables
@@ -116,3 +116,15 @@ CREATE TABLE IF NOT EXISTS mandi_price_cache (
 
 CREATE INDEX IF NOT EXISTS idx_mandi_price_cache_expires
     ON mandi_price_cache (expires_at);
+
+-- Shared daily feature budgets and login-failure counters (UTC day).
+-- The application role only needs SELECT/INSERT/UPDATE/DELETE on this table.
+CREATE TABLE IF NOT EXISTS usage_counters (
+    bucket TEXT NOT NULL,
+    day DATE NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (bucket, day)
+);
+
+CREATE INDEX IF NOT EXISTS idx_usage_counters_day ON usage_counters (day);

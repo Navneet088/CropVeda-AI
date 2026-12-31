@@ -35,6 +35,7 @@ async function main() {
     await db.query('SELECT 1 FROM weather_daily_history LIMIT 1');
     await db.query('SELECT 1 FROM plant_disease_scans LIMIT 1');
     await db.query('SELECT 1 FROM mandi_price_cache LIMIT 1');
+    await db.query('SELECT 1 FROM usage_counters LIMIT 1');
   } catch (error) {
     logger.error({ err: error.message }, 'database check failed. Run "npm run db:setup" and verify DATABASE_URL.');
     cache.stop();
@@ -48,7 +49,8 @@ async function main() {
     sidecar = await ensureMlService({ config, logger });
   } catch (error) {
     logger?.warn({ err: error.message }, 'ML sidecar unavailable; continuing without ML services');
-    // Continue without the ML sidecar; health checks will report mlService: false
+    // Continue without the ML sidecar; /api/health reports { ok: false } (503)
+    // while the database and Node API stay up.
     sidecar = { child: null, stop() {} };
   }
 

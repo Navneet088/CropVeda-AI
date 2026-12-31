@@ -14,6 +14,7 @@ import { WeatherPage } from './pages/WeatherPage.jsx';
 import { MandiPage } from './pages/MandiPage.jsx';
 import { HistoryPage } from './pages/HistoryPage.jsx';
 import { SettingsPage } from './pages/SettingsPage.jsx';
+import { PrivacyPage } from './pages/PrivacyPage.jsx';
 import { NotFoundPage } from './pages/NotFoundPage.jsx';
 
 function BootError() {
@@ -76,7 +77,8 @@ function AppRoutes() {
   const { status, user } = useAuth();
   const isPublicEntry = window.location.pathname === '/'
     || window.location.pathname === '/login'
-    || window.location.pathname === '/signup';
+    || window.location.pathname === '/signup'
+    || window.location.pathname === '/privacy';
   if (status === 'loading' && !isPublicEntry) {
     return (
       <FullPageLoader
@@ -86,10 +88,13 @@ function AppRoutes() {
       />
     );
   }
-  if (status === 'error' && window.location.pathname !== '/') return <BootError />;
+  if (status === 'error' && window.location.pathname !== '/' && window.location.pathname !== '/privacy') {
+    return <BootError />;
+  }
 
   return (
     <Routes>
+      <Route path="/privacy" element={<PrivacyPage />} />
       <Route
         path="/login"
         element={status === 'loading' ? (

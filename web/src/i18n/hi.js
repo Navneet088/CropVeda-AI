@@ -7,6 +7,7 @@ import plant from './hi/plant.js';
 import weather from './hi/weather.js';
 import mandi from './hi/mandi.js';
 import records from './hi/records.js';
+import security from './hi/security.js';
 
 // Source strings from the interface are the keys; Hindi values live in the
 // domain files under ./hi/. Later files win on accidental duplicates, so the
@@ -21,6 +22,7 @@ const dictionary = {
   ...weather,
   ...mandi,
   ...records,
+  ...security,
 };
 
 export const hiDictionary = dictionary;

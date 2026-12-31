@@ -13,6 +13,8 @@ export function publicUser(row) {
     farmName: row.farm_name || null,
     preferredLanguage: row.preferred_language || 'en-IN',
     farmContext: row.farm_context && typeof row.farm_context === 'object' ? row.farm_context : {},
+    googleLinked: Boolean(row.google_sub),
+    hasPassword: Boolean(row.password_hash),
     createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
   };
 }

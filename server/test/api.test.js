@@ -79,9 +79,7 @@ describe('CropVeda AI API', () => {
   test('health, meta and API 404', async () => {
     const client = createClient(harness.app);
     const healthRes = await client.get('/api/health').expect(200);
-    assert.equal(healthRes.body.ok, true);
-    assert.equal(healthRes.body.database, true);
-    assert.equal(healthRes.body.mlService, true);
+    assert.deepEqual(healthRes.body, { ok: true });
     const csp = healthRes.headers['content-security-policy'];
     assert.match(csp, /default-src 'self'/);
     assert.match(csp, /media-src 'self' data: blob:/);
@@ -95,8 +93,10 @@ describe('CropVeda AI API', () => {
     assert.equal(meta.body.categoricalOptions.cropType.length, 7);
     assert.equal(meta.body.fertilizerFeatureKeys.length, 19);
     assert.ok(meta.body.voiceLanguages.includes('hi-IN'));
-    assert.equal(meta.body.aiProvider, 'test-ai');
+    assert.equal(meta.body.aiProvider, undefined);
     assert.equal(meta.body.googleSignInEnabled, false);
+    assert.equal(meta.body.weatherEnabled, false);
+    assert.equal(meta.body.mandiEnabled, false);
 
     const missing = await client.get('/api/does-not-exist').expect(404);
     assert.equal(missing.body.error.code, 'NOT_FOUND');
@@ -111,7 +111,13 @@ describe('CropVeda AI API', () => {
     assert.equal(res.body.googleClientId, null);
     assert.deepEqual(res.body.config, { artifactTtlMinutes: 30, maxUploadBytes: 5 * 1024 * 1024, weatherEnabled: false, mandiEnabled: false });
     assert.match(res.headers['cache-control'], /no-store/);
-    assert.ok(res.headers['set-cookie']?.join(';').includes('HttpOnly'));
+    // Signed-out visitors get a stateless signed CSRF token and no session cookie/row.
+    assert.equal(res.headers['set-cookie'], undefined);
+    const sessions = await harness.db.query(
+      "SELECT COUNT(*)::int AS total FROM user_sessions WHERE sess->>'csrfToken' = $1",
+      [res.body.csrfToken],
+    );
+    assert.equal(sessions.rows[0].total, 0);
 
     clientC = createClient(harness.app);
     await clientC.bootstrap();
@@ -837,7 +843,7 @@ describe('CropVeda AI API — Google sign-in', () => {
     assert.equal(denied.body.error.code, 'INVALID_CREDENTIALS');
   });
 
-  test('Google sign-in links an existing email account and rejects a conflicting Google account', async () => {
+  test('Google sign-in never auto-links an existing password account; linking needs the signed-in session', async () => {
     const email = `${prefix}-link@cropveda.test`;
     const pw = createClient(harness.app);
     await pw.bootstrap();
@@ -845,13 +851,36 @@ describe('CropVeda AI API — Google sign-in', () => {
       .post('/api/auth/register', { fullName: 'Linked Farmer', email, password: TEST_PASSWORD })
       .expect(201);
     const userId = registered.body.user.id;
+    pw.setCsrf(registered.body.csrfToken);
+    assert.equal(registered.body.user.hasPassword, true);
+    assert.equal(registered.body.user.googleLinked, false);
 
-    nextProfile = { sub: `${prefix}-sub-link`, email, name: 'Linked Farmer', picture: null };
+    nextProfile = { sub: `${prefix}-sub-link`, email, name: 'Linked Farmer', picture: 'https://lh3.googleusercontent.com/a/linked' };
+    // Unauthenticated Google sign-in must not attach to the existing password account.
     const google = createClient(harness.app);
     await google.bootstrap();
-    const linked = await google.post('/api/auth/google', { credential: 'valid-google-credential-token' }).expect(200);
+    const refused = await google.post('/api/auth/google', { credential: 'valid-google-credential-token' }).expect(409);
+    assert.equal(refused.body.error.code, 'GOOGLE_LINK_REQUIRED');
+    const beforeLink = await harness.db.query('SELECT google_sub FROM users WHERE id = $1', [userId]);
+    assert.equal(beforeLink.rows[0].google_sub, null);
+
+    // A Google email that differs from the signed-in account is rejected.
+    nextProfile = { sub: `${prefix}-sub-link`, email: `${prefix}-other@cropveda.test`, name: 'Other', picture: null };
+    const mismatch = await pw.post('/api/me/link-google', { credential: 'valid-google-credential-token' }).expect(409);
+    assert.equal(mismatch.body.error.code, 'GOOGLE_EMAIL_MISMATCH');
+
+    // The owner of the signed-in account can link their matching Google identity.
+    nextProfile = { sub: `${prefix}-sub-link`, email, name: 'Linked Farmer', picture: 'https://lh3.googleusercontent.com/a/linked' };
+    const linked = await pw.post('/api/me/link-google', { credential: 'valid-google-credential-token' }).expect(200);
     assert.equal(linked.body.user.id, userId);
-    assert.equal(linked.body.user.fullName, 'Linked Farmer');
+    assert.equal(linked.body.user.googleLinked, true);
+    assert.equal(linked.body.user.avatarUrl, nextProfile.picture);
+
+    // Now Google sign-in resolves that same account by subject.
+    const again = createClient(harness.app);
+    await again.bootstrap();
+    const signed = await again.post('/api/auth/google', { credential: 'valid-google-credential-token' }).expect(200);
+    assert.equal(signed.body.user.id, userId);
 
     // A different Google subject on the already-linked email is refused.
     nextProfile = { sub: `${prefix}-sub-other`, email, name: 'Impostor', picture: null };
@@ -860,9 +889,21 @@ describe('CropVeda AI API — Google sign-in', () => {
     const conflict = await other.post('/api/auth/google', { credential: 'valid-google-credential-token' }).expect(409);
     assert.equal(conflict.body.error.code, 'ACCOUNT_CONFLICT');
 
-    // Linking a second Google subject for an already linked email is also refused when looked up by email.
-    const row = await harness.db.query('SELECT google_sub FROM users WHERE id = $1', [userId]);
-    assert.equal(row.rows[0].google_sub, `${prefix}-sub-link`);
+    // Unlinking is allowed because a password still exists.
+    const unlinked = await pw.delete('/api/me/link-google').expect(200);
+    assert.equal(unlinked.body.user.googleLinked, false);
+    assert.equal(unlinked.body.user.hasPassword, true);
+
+    // A passwordless Google-only account cannot remove its only sign-in method.
+    const googleOnlyEmail = `${prefix}-only@cropveda.test`;
+    nextProfile = { sub: `${prefix}-sub-only`, email: googleOnlyEmail, name: 'Only Google', picture: null };
+    const only = createClient(harness.app);
+    await only.bootstrap();
+    const created = await only.post('/api/auth/google', { credential: 'valid-google-credential-token' }).expect(200);
+    only.setCsrf(created.body.csrfToken);
+    assert.equal(created.body.user.hasPassword, false);
+    const lastMethod = await only.delete('/api/me/link-google').expect(409);
+    assert.equal(lastMethod.body.error.code, 'LAST_SIGN_IN_METHOD');
   });
 
   test('bad Google credentials and missing credentials are rejected', async () => {
@@ -961,9 +1002,7 @@ describe('CropVeda AI API — guards and limits', () => {
     const down = await createHarness({ ml: createFakeMl({ healthy: false }) });
     try {
       const res = await createClient(down.app).get('/api/health').expect(503);
-      assert.equal(res.body.ok, false);
-      assert.equal(res.body.database, true);
-      assert.equal(res.body.mlService, false);
+      assert.deepEqual(res.body, { ok: false });
     } finally {
       await down.cleanup();
     }

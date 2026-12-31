@@ -264,8 +264,9 @@ export function createClient(app) {
     patch(path, body) {
       return attachCsrf(agent.patch(path)).send(body ?? {});
     },
-    delete(path) {
-      return attachCsrf(agent.delete(path));
+    delete(path, body) {
+      const test = attachCsrf(agent.delete(path));
+      return body === undefined ? test : test.send(body);
     },
     upload(path, buffer, filename = 'soil.jpg', contentType = 'image/jpeg') {
       return attachCsrf(agent.post(path)).attach('image', buffer, { filename, contentType });

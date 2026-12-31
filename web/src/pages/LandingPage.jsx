@@ -619,6 +619,7 @@ export function LandingPage() {
             <p>{t('Field insights, kept practical.')}</p>
           </div>
           <div className="landing-footer__links">
+            <Link to="/privacy">{t('Privacy notice')}</Link>
             <Link to="/login">{t('Sign in')}</Link>
             <Link to="/signup">{t('Create account')}</Link>
           </div>

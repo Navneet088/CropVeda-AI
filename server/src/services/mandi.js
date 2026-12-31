@@ -289,8 +289,10 @@ export function createMandiService({
     emptyState: (stateId) => `empty:${namespace}:${stateId}`,
     price: (stateId, itemId) => `price:${namespace}:${stateId}:${itemId}`,
     qty: (stateId, itemId) => `qty:${namespace}:${stateId}:${itemId}`,
+    dprice: (stateId, itemId) => `dprice:${namespace}:${stateId}:${itemId}`,
     pricePrefix: (stateId) => `price:${namespace}:${stateId}:`,
     qtyPrefix: (stateId) => `qty:${namespace}:${stateId}:`,
+    dpricePrefix: (stateId) => `dprice:${namespace}:${stateId}:`,
   };
 
   // In-memory mirror so a flaky database write or read never loses data that
