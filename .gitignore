@@ -1,0 +1,31 @@
+# Secrets
+.env
+.env.*
+!.env.example
+.env copy
+
+# Dependencies
+node_modules/
+
+# Build output
+web/dist/
+
+# Runtime cache (images, PDFs, audio)
+runtime/
+
+# Logs
+*.log
+logs/
+
+# Leftover training checkpoint (~94 MB, safe to delete; see README)
+plant-disease/last_checkpoint.pth
+
+# Python / test artifacts
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.json
+test-reports/
+.server-test-*.log

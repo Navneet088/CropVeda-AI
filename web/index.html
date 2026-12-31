@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#1b261f" />
+    <meta
+      name="description"
+      content="CropVeda AI helps you read soil type from a photo, match crops to your field readings and plan fertilizer with a clear deficiency check."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>CropVeda AI — soil, crop &amp; weather advisory</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #f2ecdf;
+      }
+
+      .boot-splash {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        min-height: 100vh;
+        min-height: 100dvh;
+        padding: 32px 20px;
+        overflow: hidden;
+        background:
+          radial-gradient(ellipse 68% 52% at 50% 34%, rgba(220, 231, 217, 0.9), transparent 70%),
+          #f2ecdf;
+        color: #221e18;
+        font-family: 'Instrument Sans Variable', 'Segoe UI', system-ui, sans-serif;
+        text-align: center;
+      }
+
+      .boot-splash__lockup {
+        display: inline-flex;
+        align-items: center;
+        gap: 11px;
+        text-align: left;
+      }
+
+      .boot-splash__mark {
+        flex: none;
+        border-radius: 10px;
+        box-shadow: 0 8px 20px -10px rgba(18, 16, 12, 0.55);
+      }
+
+      .boot-splash__copy {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+
+      .boot-splash__name {
+        font-family: 'Fraunces Variable', 'Iowan Old Style', Georgia, serif;
+        font-size: 27px;
+        font-weight: 580;
+        font-variation-settings: 'SOFT' 30, 'WONK' 1;
+        letter-spacing: -0.02em;
+        line-height: 1.05;
+        color: #221e18;
+      }
+
+      .boot-splash__tag {
+        font-family: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', monospace;
+        font-size: 9px;
+        font-weight: 500;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: #6b6253;
+      }
+
+      .boot-splash__strata {
+        display: grid;
+        gap: 5px;
+        width: 172px;
+        margin-top: 6px;
+      }
+
+      .boot-splash__band {
+        position: relative;
+        height: 4px;
+        overflow: hidden;
+        border-radius: 99px;
+        background: #e3dac8;
+      }
+
+      .boot-splash__band::after {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        border-radius: inherit;
+        background: var(--boot-band);
+        content: '';
+        transform: scaleX(0);
+        transform-origin: left center;
+        animation: boot-strata 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+        animation-delay: var(--boot-delay);
+      }
+
+      .boot-splash__band--top {
+        --boot-band: #234d36;
+        --boot-delay: 0s;
+      }
+
+      .boot-splash__band--mid {
+        --boot-band: #b5842a;
+        --boot-delay: 0.16s;
+      }
+
+      .boot-splash__band--deep {
+        --boot-band: #b0522a;
+        --boot-delay: 0.32s;
+      }
+
+      @keyframes boot-strata {
+        0% {
+          opacity: 1;
+          transform: scaleX(0);
+        }
+        44% {
+          opacity: 1;
+          transform: scaleX(1);
+        }
+        82% {
+          opacity: 1;
+          transform: scaleX(1);
+        }
+        92% {
+          opacity: 0;
+          transform: scaleX(1);
+        }
+        100% {
+          opacity: 0;
+          transform: scaleX(0);
+        }
+      }
+
+      .boot-splash__label {
+        margin: 0;
+        color: #6b6253;
+        font-size: 12px;
+        line-height: 1.5;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .boot-splash__band::after {
+          width: 100%;
+          opacity: 0.55;
+          transform: none;
+          animation: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div class="boot-splash" role="status" aria-live="polite">
+        <div class="boot-splash__lockup" aria-hidden="true">
+          <svg class="boot-splash__mark" width="42" height="42" viewBox="0 0 64 64" focusable="false">
+            <defs>
+              <clipPath id="boot-mark-clip">
+                <rect width="64" height="64" rx="15" />
+              </clipPath>
+            </defs>
+            <g clip-path="url(#boot-mark-clip)">
+              <rect width="64" height="64" fill="#f3ead8" />
+              <path d="M0 43c11-6 22-6 33 0s21 6 31 0v22H0z" fill="#b0522a" />
+              <path d="M0 51c11-5 22-5 33 0s21 5 31 0v14H0z" fill="#c99a3e" />
+              <path d="M32 43c-1-12 4-21 15-25-1 11-5 21-15 25z" fill="#3c6b4a" />
+              <path d="M32 43c0-8-4-13-12-16 1 8 5 13 12 16z" fill="#234d36" />
+              <path d="M32 43V32" stroke="#234d36" stroke-width="2.6" stroke-linecap="round" />
+            </g>
+          </svg>
+          <span class="boot-splash__copy">
+            <span class="boot-splash__name">CropVeda AI</span>
+            <span class="boot-splash__tag">Field advisory</span>
+          </span>
+        </div>
+        <div class="boot-splash__strata" aria-hidden="true">
+          <span class="boot-splash__band boot-splash__band--top"></span>
+          <span class="boot-splash__band boot-splash__band--mid"></span>
+          <span class="boot-splash__band boot-splash__band--deep"></span>
+        </div>
+        <p class="boot-splash__label">Preparing your field desk…</p>
+      </div>
+    </div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

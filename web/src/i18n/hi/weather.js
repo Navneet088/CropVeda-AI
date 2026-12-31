@@ -1,0 +1,355 @@
+﻿// Weather page, dashboard cards, location search, chart and weather helpers.
+// Shared labels (Temperature, Humidity, High, Low, Moderate, Extreme, Warning,
+// Caution, Note, Open, Try again, recently, Very high) live in common.js.
+
+export default {
+  // Condition text from Google Weather
+  'Clear': 'साफ़',
+  'Sunny': 'धूप',
+  'Mostly clear': 'ज़्यादातर साफ़',
+  'Partly cloudy': 'कुछ बादल',
+  'Mostly cloudy': 'ज़्यादातर बादल',
+  'Partly sunny': 'कुछ धूप',
+  'Mostly sunny': 'ज़्यादातर धूप',
+  'Wintry mix': 'बर्फ़-बारिश का मिश्रण',
+  'Flurries': 'हल्की बर्फ़ की बौछारें',
+  'Rain and snow': 'बारिश और बर्फ़',
+  'Light rain showers': 'हल्की बारिश की बौछारें',
+  'Heavy rain showers': 'तेज़ बारिश की बौछारें',
+  'Light rain shower': 'हल्की बारिश की बौछार',
+  'Thunderstorms': 'आंधी-तूफ़ान',
+  'Severe thunderstorms': 'भीषण आंधी-तूफ़ान',
+  'Isolated thunderstorms': 'कहीं-कहीं आंधी-तूफ़ान',
+  'Scattered thunderstorm': 'बिखरे आंधी-तूफ़ान',
+  'Freezing drizzle': 'जमा देने वाली फुहार',
+  'Light freezing rain': 'हल्की जमा देने वाली बारिश',
+  'Heavy freezing rain': 'तेज़ जमा देने वाली बारिश',
+  'Snow showers': 'बर्फ़ की बौछारें',
+  'Light snow showers': 'हल्की बर्फ़ की बौछारें',
+  'Heavy snow showers': 'तेज़ बर्फ़ की बौछारें',
+  'Cloudy': 'बादल',
+  'Overcast': 'घने बादल',
+  'Light rain': 'हल्की बारिश',
+  'Rain': 'बारिश',
+  'Heavy rain': 'तेज़ बारिश',
+  'Showers': 'बौछारें',
+  'Rain showers': 'बारिश की बौछारें',
+  'Light showers': 'हल्की बौछारें',
+  'Scattered showers': 'बिखरी बौछारें',
+  'Thunderstorm': 'आंधी-तूफ़ान',
+  'Light thunderstorm': 'हल्का आंधी-तूफ़ान',
+  'Scattered thunderstorms': 'बिखरे आंधी-तूफ़ान',
+  'Heavy thunderstorm': 'तेज़ आंधी-तूफ़ान',
+  'Drizzle': 'फुहार',
+  'Light drizzle': 'हल्की फुहार',
+  'Fog': 'कोहरा',
+  'Mist': 'धुंध',
+  'Haze': 'धुंधलापन',
+  'Smoke': 'धुआं',
+  'Windy': 'तेज़ हवा',
+  'Snow': 'बर्फ़बारी',
+  'Light snow': 'हल्की बर्फ़बारी',
+  'Heavy snow': 'तेज़ बर्फ़बारी',
+  'Sleet': 'बर्फ़-बारिश',
+  'Freezing rain': 'जमा देने वाली बारिश',
+  'Ice pellets': 'बर्फ़ के दाने',
+  'Hail': 'ओले',
+  'Blizzard': 'बर्फ़ीला तूफ़ान',
+  'Dust': 'धूल',
+  'Sand': 'रेत',
+  'Tornado': 'बवंडर',
+  'Squall': 'झंझावात',
+  'Condition unavailable': 'मौसम की जानकारी उपलब्ध नहीं',
+  'Current conditions': 'अभी का मौसम',
+  'Forecast': 'पूर्वानुमान',
+
+  // Moon phases
+  'New Moon': 'अमावस्या',
+  'Waxing Crescent': 'बढ़ता अर्धचंद्र',
+  'First Quarter': 'पहला चतुर्थांश',
+  'Waxing Gibbous': 'बढ़ता गिब्बस चंद्रमा',
+  'Full Moon': 'पूर्णिमा',
+  'Waning Gibbous': 'घटता गिब्बस चंद्रमा',
+  'Last Quarter': 'आख़िरी चतुर्थांश',
+  'Waning Crescent': 'घटता अर्धचंद्र',
+
+  // Wind directions (North, East, South and West live in common.js)
+  'North-northeast': 'उत्तर-उत्तरपूर्व',
+  'Northeast': 'उत्तरपूर्व',
+  'East-northeast': 'पूर्व-उत्तरपूर्व',
+  'East-southeast': 'पूर्व-दक्षिणपूर्व',
+  'Southeast': 'दक्षिणपूर्व',
+  'South-southeast': 'दक्षिण-दक्षिणपूर्व',
+  'South-southwest': 'दक्षिण-दक्षिणपश्चिम',
+  'Southwest': 'दक्षिणपश्चिम',
+  'West-southwest': 'पश्चिम-दक्षिणपश्चिम',
+  'West-northwest': 'पश्चिम-उत्तरपश्चिम',
+  'Northwest': 'उत्तरपश्चिम',
+  'North-northwest': 'उत्तर-उत्तरपश्चिम',
+
+  // WeatherPage setup points and header
+  'Rain timing, not just a percentage': 'बारिश का समय, सिर्फ़ प्रतिशत नहीं',
+  'See when rain may start, how much is expected and which hours stay dry for spraying or field work.':
+    'देखें बारिश कब शुरू हो सकती है, कितनी होने की संभावना है, और छिड़काव या खेत के काम के लिए कौन से घंटे सूखे रहेंगे।',
+  'Advisories for your field': 'आपके खेत के लिए सलाह',
+  'Spray windows, irrigation holds, heat and cold stress, fungal risk, wind and harvest conditions at a glance.':
+    'छिड़काव के समय, सिंचाई में रोक, गर्मी और ठंड का तनाव, फफूंद का खतरा, हवा और कटाई की स्थिति एक नज़र में।',
+  'History that stays with you': 'इतिहास जो आपके साथ रहता है',
+  'Past 24-hour readings plus a daily log saved for each day you check the forecast, kept for 14 days per place.':
+    'पिछले 24 घंटे की रीडिंग और हर उस दिन का दैनिक लॉग जिस दिन आप पूर्वानुमान देखते हैं, हर स्थान के लिए 14 दिन तक सेव रहता है।',
+  'Field weather · {date}': 'खेत का मौसम · {date}',
+  'Weather & field advisories': 'मौसम और खेत की सलाह',
+  'Conditions right now, the next 24 hours and 10 days, what the weather means for spraying, irrigation and harvest, and the history recorded at your farm location.':
+    'अभी के हालात, अगले 24 घंटे और 10 दिन का पूर्वानुमान, छिड़काव, सिंचाई और कटाई के लिए मौसम का क्या मतलब है, और आपके खेत के स्थान पर दर्ज इतिहास।',
+  'Change farm weather location': 'खेत की मौसम जगह बदलें',
+  'Farm location': 'खेत की जगह',
+  'Change': 'बदलें',
+  'Refreshing…': 'ताज़ा किया जा रहा है…',
+  'Updated {when}': '{when} अपडेट हुआ',
+  ' · short server cache': ' · सर्वर का छोटा कैश',
+  'Step 1 · Farm location': 'चरण 1 · खेत की जगह',
+  'Choose your farm’s town or district': 'अपने खेत का कस्बा या ज़िला चुनें',
+  'Forecast, advisories and daily weather history follow one saved place. Search once here; change it any time later without affecting your soil tests.':
+    'पूर्वानुमान, सलाह और दैनिक मौसम इतिहास एक ही सेव की गई जगह से जुड़े रहते हैं। यहां एक बार खोजें; बाद में कभी भी बदलें, इससे आपके मिट्टी परीक्षण पर असर नहीं पड़ेगा।',
+  'Your profile lists “{place}”. Pick the matching place below or search another town.':
+    'आपकी प्रोफ़ाइल में “{place}” दर्ज है। नीचे मिलता-जुलता स्थान चुनें या दूसरा कस्बा खोजें।',
+  'Weather data was empty. Please try again in a moment.': 'मौसम डेटा खाली था। कृपया थोड़ी देर बाद फिर कोशिश करें।',
+  'Reading the weather for {place}…': '{place} का मौसम पढ़ा जा रहा है…',
+  'Reading the weather for your field…': 'आपके खेत का मौसम पढ़ा जा रहा है…',
+  'Fetching current conditions, hourly and 10-day forecasts, past 24 hours and advisories.':
+    'अभी के हालात, घंटेवार और 10 दिन का पूर्वानुमान, पिछले 24 घंटे और सलाह लाई जा रही है।',
+  'Weather could not be loaded right now. Please try again.': 'अभी मौसम लोड नहीं हो सका। कृपया फिर कोशिश करें।',
+  'Check that GOOGLE_WEATHER_API_KEY in the server .env is a Google Weather API key with the Weather API enabled, then restart the Node server.':
+    'जांचें कि सर्वर .env में GOOGLE_WEATHER_API_KEY एक Google Weather API कुंजी है जिसमें Weather API चालू है, फिर Node सर्वर रीस्टार्ट करें।',
+  'Google Weather did not answer in time. Existing advisories and saved history will return as soon as the service is reachable.':
+    'Google Weather ने समय पर जवाब नहीं दिया। सेवा उपलब्ध होते ही मौजूदा सलाह और सेव किया इतिहास फिर दिखेंगे।',
+
+  // Setup state
+  'Weather setup': 'मौसम सेटअप',
+  'Connect Google Weather to see field weather': 'खेत का मौसम देखने के लिए Google Weather जोड़ें',
+  'Add your Google Weather API key to the server’s .env file as GOOGLE_WEATHER_API_KEY, save it, and restart the Node server. Then check again here. The key stays on the server and is never sent to this page.':
+    'अपनी Google Weather API कुंजी सर्वर की .env फ़ाइल में GOOGLE_WEATHER_API_KEY नाम से जोड़ें, सेव करें और Node सर्वर रीस्टार्ट करें। फिर यहां दोबारा जांचें। कुंजी सर्वर पर ही रहती है और इस पेज पर कभी नहीं भेजी जाती।',
+  'The server still reports weather as not configured. Confirm the key is saved under GOOGLE_WEATHER_API_KEY in the server .env and that the Node server was restarted after saving.':
+    'सर्वर अब भी कह रहा है कि मौसम सेट नहीं है। पुष्टि करें कि कुंजी सर्वर .env में GOOGLE_WEATHER_API_KEY के नीचे सेव है और सेव करने के बाद Node सर्वर रीस्टार्ट हुआ है।',
+  'Checking server…': 'सर्वर जांचा जा रहा है…',
+  'Check again': 'दोबारा जांचें',
+  'Once configured, the weather page asks for your farm town once and reuses it, just like your soil profile.':
+    'सेट होने के बाद मौसम पेज आपके खेत का कस्बा एक बार पूछता है और उसे ही दोबारा इस्तेमाल करता है, बिल्कुल मिट्टी प्रोफ़ाइल की तरह।',
+
+  // WeatherPeek
+  'Field weather': 'खेत का मौसम',
+  'Loading local weather…': 'स्थानीय मौसम लोड हो रहा है…',
+  'Weather could not load': 'मौसम लोड नहीं हो सका',
+  'Open the weather page to try again.': 'दोबारा कोशिश करने के लिए मौसम पेज खोलें।',
+  'Open weather': 'मौसम खोलें',
+  'Weather is not set up yet': 'मौसम अभी सेट नहीं है',
+  'Add GOOGLE_WEATHER_API_KEY on the server to see local conditions and advisories here.':
+    'यहां स्थानीय हालात और सलाह देखने के लिए सर्वर पर GOOGLE_WEATHER_API_KEY जोड़ें।',
+  'Set your farm location': 'अपने खेत की जगह सेट करें',
+  'We can start from “{place}”. Choose your town once for rain timing and advisories.':
+    'हम “{place}” से शुरू कर सकते हैं। बारिश का समय और सलाह के लिए अपना कस्बा एक बार चुनें।',
+  'Choose your town once for local rain timing, advisories and daily weather history.':
+    'स्थानीय बारिश का समय, सलाह और दैनिक मौसम इतिहास के लिए अपना कस्बा एक बार चुनें।',
+  'Choose location': 'जगह चुनें',
+  'Saved place': 'सेव की गई जगह',
+  'Open the weather page': 'मौसम पेज खोलें',
+  '{pct} rain chance': 'बारिश की {pct} संभावना',
+  '{mm} likely': 'लगभग {mm} की संभावना',
+  'No weather stress is flagged for the next 24 hours.': 'अगले 24 घंटों में मौसम का कोई तनाव नहीं दिखा।',
+
+  // Location search and picker
+  'Location search is not available right now.': 'अभी स्थान खोज उपलब्ध नहीं है।',
+  'That place could not be saved. Please try another.': 'वह जगह सेव नहीं हो सकी। कृपया दूसरी कोशिश करें।',
+  'Town, city or district': 'कस्बा, शहर या ज़िला',
+  'e.g. Nashik, Karnal, Ludhiana': 'जैसे नासिक, करनाल, लुधियाना',
+  'Clear search': 'खोज साफ़ करें',
+  'Type at least 2 letters. Indian places are listed first.': 'कम से कम 2 अक्षर लिखें। भारतीय स्थान पहले दिखते हैं।',
+  'Keep typing to search places.': 'स्थान खोजने के लिए टाइप करते रहें।',
+  'Searching places…': 'स्थान खोजे जा रहे हैं…',
+  'No places matched “{query}”.': '“{query}” से मिलता कोई स्थान नहीं मिला।',
+  'Try a nearby town or district name, or check the spelling.': 'पास का कोई कस्बा या ज़िला लिखें, या वर्तनी जांचें।',
+  'Use this place': 'यह जगह चुनें',
+  'Place search uses Open-Meteo. Only the place you choose, its coordinates and timezone are saved to your profile.':
+    'स्थान खोज Open-Meteo से होती है। सिर्फ़ आपकी चुनी जगह, उसके निर्देशांक और समय क्षेत्र आपकी प्रोफ़ाइल में सेव होते हैं।',
+  'Change location': 'जगह बदलें',
+  'Close location picker': 'जगह चुनने की विंडो बंद करें',
+  'Weather is currently set for {place}. Search for the town or district closest to your field. Forecast, advisories and daily history will follow the new place.':
+    'मौसम अभी {place} के लिए सेट है। अपने खेत के सबसे पास का कस्बा या ज़िला खोजें। पूर्वानुमान, सलाह और दैनिक इतिहास नई जगह के हिसाब से दिखेंगे।',
+  'Search for the town or district closest to your field. Forecast, advisories and daily history will follow the new place.':
+    'अपने खेत के सबसे पास का कस्बा या ज़िला खोजें। पूर्वानुमान, सलाह और दैनिक इतिहास नई जगह के हिसाब से दिखेंगे।',
+
+  // Chart
+  'Temperature and rain chart': 'तापमान और बारिश का चार्ट',
+  'The hourly chart is not available for this period right now.': 'इस अवधि का घंटेवार चार्ट अभी उपलब्ध नहीं है।',
+  ', {pct}% chance': ', {pct}% संभावना',
+  '{label}: {mm} mm rain{prob}': '{label}: {mm} mm बारिश{prob}',
+  ', rain {mm} mm': ', बारिश {mm} mm',
+  ', {pct}% chance of rain': ', बारिश की {pct}% संभावना',
+  '{label}: {temp}°C{prob}{rain}': '{label}: {temp}°C{prob}{rain}',
+
+  // Dashboard footer
+  'Weather data from Google Weather API; place search from Open-Meteo. Farm advisories are rule-based guidance from the forecast, not official warnings. Always follow local authority alerts and check your field before acting.':
+    'मौसम डेटा Google Weather API से; स्थान खोज Open-Meteo से। खेत की सलाह पूर्वानुमान पर आधारित नियमों से बनती है, यह आधिकारिक चेतावनी नहीं है। हमेशा स्थानीय प्रशासन की चेतावनियों का पालन करें और काम करने से पहले अपने खेत की जांच करें।',
+
+  // WeatherHero
+  'Feels like {temp}': 'महसूस होता है {temp}',
+  'High {high} · Low {low}': 'अधिकतम {high} · न्यूनतम {low}',
+  'Observed {time}': '{time} पर दर्ज',
+  'Wind {speed}{dir}': 'हवा {speed}{dir}',
+  'Wind —': 'हवा —',
+  'Rain chance {pct}': 'बारिश की संभावना {pct}',
+  'Humidity {pct}': 'नमी {pct}',
+  'Served from the short server cache': 'सर्वर के छोटे कैश से दिखाया गया',
+  'Fresh from Google Weather': 'Google Weather से ताज़ा',
+  '{temp} degrees Celsius': '{temp} डिग्री सेल्सियस',
+  'Temperature unavailable': 'तापमान उपलब्ध नहीं',
+
+  // TodayCard
+  'Rain may begin around {time}': 'बारिश लगभग {time} से शुरू हो सकती है',
+  '{pct} chance at the first sign, with about {rain} expected over the next 24 hours.':
+    'शुरुआत में {pct} संभावना, अगले 24 घंटों में लगभग {rain} की उम्मीद।',
+  'Rain chance peaks at {pct}': 'बारिश की संभावना {pct} तक पहुंच सकती है',
+  'Up to {pct} chance, with about {rain} possible over the next 24 hours.':
+    'अधिकतम {pct} संभावना, अगले 24 घंटों में लगभग {rain} हो सकती है।',
+  'No meaningful rain expected': 'कोई खास बारिश की उम्मीद नहीं',
+  'Rain chance stays low, so plan spraying and field work with wind and heat in mind.':
+    'बारिश की संभावना कम है, इसलिए छिड़काव और खेत के काम की योजना हवा और गर्मी को ध्यान में रखकर बनाएं।',
+  'Today': 'आज',
+  'The day ahead': 'आगे का दिन',
+  'Sunrise': 'सूर्योदय',
+  'Sunset': 'सूर्यास्त',
+  'Rain · next 24 hours': 'बारिश · अगले 24 घंटे',
+  'Peak chance': 'सबसे ज़्यादा संभावना',
+  'Expected': 'अनुमानित',
+  'Wet hours': 'गीले घंटे',
+  '{count} of 24': '24 में से {count}',
+  'High / low': 'अधिकतम / न्यूनतम',
+  'Peak wind': 'सबसे तेज़ हवा',
+  'Gusts {speed}': 'झोंके {speed}',
+  'Max UV': 'अधिकतम UV',
+  'Not recorded': 'दर्ज नहीं',
+  'Moon phase': 'चंद्रमा की कला',
+
+  // Official alerts
+  'Official weather alerts': 'आधिकारिक मौसम चेतावनियां',
+  'From {time}': '{time} से',
+  'Until {time}': '{time} तक',
+  'Official alert': 'आधिकारिक चेतावनी',
+  'Weather alert': 'मौसम चेतावनी',
+  'Official guidance:': 'आधिकारिक निर्देश:',
+  'Official weather alerts could not be loaded right now. Check local warnings before heading to the field.':
+    'आधिकारिक मौसम चेतावनियां अभी लोड नहीं हो सकीं। खेत जाने से पहले स्थानीय चेतावनियां देखें।',
+
+  // Advisories
+  'What to do': 'क्या करें',
+  'Farm advisories': 'खेत की सलाह',
+  'Built from the forecast for spraying, irrigation, heat, wind, disease risk and harvest timing.':
+    'छिड़काव, सिंचाई, गर्मी, हवा, रोग के खतरे और कटाई के समय के लिए पूर्वानुमान से बनी सलाह।',
+  '{count} warning': '{count} चेतावनी',
+  '{count} warnings': '{count} चेतावनियां',
+  '{count} caution': '{count} सावधानी',
+  '{count} cautions': '{count} सावधानियां',
+  'No warnings': 'कोई चेतावनी नहीं',
+  'Do this': 'ऐसा करें',
+  'Keep to your normal field schedule and check the forecast again before spraying or irrigating.':
+    'अपने सामान्य खेत कार्यक्रम पर चलें और छिड़काव या सिंचाई से पहले पूर्वानुमान फिर देखें।',
+
+  // Hourly forecast
+  'Hourly forecast for the next 24 hours.': 'अगले 24 घंटों का घंटेवार पूर्वानुमान।',
+  'rain chance peaks at {pct} around {time}': 'बारिश की संभावना लगभग {time} पर {pct} तक पहुंचती है',
+  'no meaningful rain expected': 'कोई खास बारिश की उम्मीद नहीं',
+  'Temperatures stay between {min} and {max}; {rain}.': 'तापमान {min} से {max} के बीच रहेगा; {rain}।',
+  'Hour by hour': 'घंटे-दर-घंटे',
+  'Next 24 hours': 'अगले 24 घंटे',
+  'Rain (mm)': 'बारिश (mm)',
+  'Hourly temperature and rain forecast for the next 24 hours': 'अगले 24 घंटों का घंटेवार तापमान और बारिश पूर्वानुमान',
+  'Hourly forecast tiles, scroll horizontally': 'घंटेवार पूर्वानुमान टाइलें, दाईं ओर स्क्रॉल करें',
+  '{time}: {condition}, {temp}{prob}{rain}': '{time}: {condition}, {temp}{prob}{rain}',
+  ', {pct} rain chance': ', बारिश की {pct} संभावना',
+  ', {mm} rain': ', {mm} बारिश',
+  'Hourly forecast is not available right now.': 'घंटेवार पूर्वानुमान अभी उपलब्ध नहीं है।',
+  'Look at the 10-day outlook below for the daily picture.': 'दैनिक तस्वीर के लिए नीचे 10 दिन का पूर्वानुमान देखें।',
+
+  // 10-day outlook
+  'Looking ahead': 'आगे का अनुमान',
+  '10-day outlook': '10 दिन का पूर्वानुमान',
+  'Plan spraying, irrigation and harvest around the wetter, hotter and windier days.':
+    'गीले, गर्म और तेज़ हवा वाले दिनों को ध्यान में रखकर छिड़काव, सिंचाई और कटाई की योजना बनाएं।',
+  '{count} days': '{count} दिन',
+  'Tomorrow': 'कल',
+  'UV {value}': 'UV {value}',
+  'Wind {speed} km/h': 'हवा {speed} km/h',
+  'Highs and lows are daily forecasts. The bar shows each day’s range against the full outlook.':
+    'अधिकतम और न्यूनतम दैनिक पूर्वानुमान हैं। पट्टी पूरे पूर्वानुमान के मुकाबले हर दिन की सीमा दिखाती है।',
+  'Daily forecast is not available right now.': 'दैनिक पूर्वानुमान अभी उपलब्ध नहीं है।',
+  'Current conditions and history are still shown above.': 'अभी के हालात और इतिहास ऊपर अब भी दिख रहे हैं।',
+
+  // Past 24 hours and daily log
+  'Past 24 hours': 'पिछले 24 घंटे',
+  'Weather history': 'मौसम का इतिहास',
+  'Hourly readings recorded at your farm location, oldest to newest.':
+    'आपके खेत के स्थान पर दर्ज घंटेवार रीडिंग, सबसे पुरानी से नई तक।',
+  '{count} hourly readings': '{count} घंटेवार रीडिंग',
+  'Temperature and rain over the last 24 hours': 'पिछले 24 घंटों का तापमान और बारिश',
+  'Avg {temp}': 'औसत {temp}',
+  'Rain total': 'कुल बारिश',
+  'Across {count} wet hour': '{count} गीले घंटे में',
+  'Across {count} wet hours': '{count} गीले घंटों में',
+  'Peak rain chance {pct}': 'बारिश की अधिकतम संभावना {pct}',
+  'Gusts up to {speed}': '{speed} तक झोंके',
+  'No gust reading': 'झोंकों की कोई रीडिंग नहीं',
+  'Highest UV': 'सबसे ज़्यादा UV',
+  'Period': 'अवधि',
+  'Local farm time': 'खेत का स्थानीय समय',
+  'Hourly history is not available for this location right now.': 'इस जगह का घंटेवार इतिहास अभी उपलब्ध नहीं है।',
+  'Your saved daily log below still records each day you check the forecast.':
+    'नीचे आपका सेव किया दैनिक लॉग हर उस दिन को दर्ज करता है जिस दिन आप पूर्वानुमान देखते हैं।',
+  'Saved history': 'सेव किया इतिहास',
+  'Daily weather log': 'दैनिक मौसम लॉग',
+  'One line is saved for each day you open this page, keeping the last 14 days for this location.':
+    'इस पेज को खोलने वाले हर दिन की एक पंक्ति सेव होती है, इस जगह के लिए आख़िरी 14 दिन रखे जाते हैं।',
+  '{count} day saved': '{count} दिन सेव',
+  '{count} days saved': '{count} दिन सेव',
+  'Daily weather log, scroll horizontally': 'दैनिक मौसम लॉग, दाईं ओर स्क्रॉल करें',
+  'Date': 'तारीख',
+  'Conditions': 'मौसम',
+  'Min / max': 'न्यूनतम / अधिकतम',
+  'Wind · UV': 'हवा · UV',
+  'Sunrise / sunset': 'सूर्योदय / सूर्यास्त',
+  'Latest': 'नवीनतम',
+  '{pct} chance': '{pct} संभावना',
+  'Today’s row updates whenever the weather refreshes. History is stored per location, so changing your farm location shows that place’s own log; days without a visit are not backfilled.':
+    'मौसम ताज़ा होने पर आज की पंक्ति अपडेट होती है। इतिहास हर जगह के लिए अलग सेव होता है, इसलिए खेत की जगह बदलने पर उस जगह का अपना लॉग दिखता है; जिन दिनों आपने पेज नहीं खोला वे दिन बाद में नहीं भरे जाते।',
+  'No daily rows saved yet.': 'अभी कोई दैनिक पंक्ति सेव नहीं है।',
+  'Today’s row is saved the next time the weather loads successfully.': 'अगली बार मौसम सफलतापूर्वक लोड होने पर आज की पंक्ति सेव हो जाएगी।',
+
+  // Current conditions in detail
+  'Full conditions': 'पूरे हालात',
+  'Current conditions in detail': 'अभी के हालात विस्तार से',
+  'Everything reported for your location right now, plus the last 24 hours.':
+    'आपकी जगह के लिए अभी दर्ज सब कुछ, और पिछले 24 घंटे।',
+  'Metric units': 'मीट्रिक इकाइयां',
+  'Calm': 'शांत',
+  'Heat index {temp}': 'गर्मी सूचकांक {temp}',
+  'Wind chill {temp}': 'हवा की ठंडक {temp}',
+  'Dew point {temp}': 'ओसांक {temp}',
+  'peaks at {value} today': 'आज {value} तक पहुंचेगा',
+  'Today peaks at {pct}': 'आज अधिकतम {pct}',
+  'Over the next 24 hours': 'अगले 24 घंटों में',
+  'Rain {mm}': 'बारिश {mm}',
+  'Changed {temp}': 'बदलाव {temp}',
+  'Snow {mm}': 'बर्फ़ {mm}',
+  'No past 24 h readings': 'पिछले 24 घंटे की कोई रीडिंग नहीं',
+  'Feels like': 'महसूस होता है',
+  'Wind': 'हवा',
+  'Rain chance now': 'अभी बारिश की संभावना',
+  'Past 24 h: {mm}': 'पिछले 24 घंटे: {mm}',
+  'UV index': 'UV सूचकांक',
+  'Pressure': 'दबाव',
+  'Mean sea level': 'मध्य समुद्र तल',
+  'Visibility': 'दृश्यता',
+  'Horizontal visibility': 'क्षैतिज दृश्यता',
+  'Cloud cover': 'बादलों का घेरा',
+  'Share of sky covered': 'आकाश का कितना हिस्सा ढका है',
+  'Thunderstorm chance': 'आंधी-तूफ़ान की संभावना',
+};

@@ -1,0 +1,228 @@
+# CropVeda AI v2
+
+CropVeda AI is a soil advisory web app for farmers and field advisers. A signed-in user uploads a soil photo, enters agronomic readings for their field, and gets a soil type, crop recommendations, a fertilizer recommendation with a deficiency check, and a plain-language explanation for each step. They can also photograph a single crop leaf to get a plant disease detection with a practical guide and an AI crop care guide covering likely harm, remedies, medicine options and safe use. Results are saved per user so a farmer can reopen or compare past analyses and leaf scans. A **Mandi Bhav** page shows the latest available Agmarknet wholesale prices for 18 anaaj (cereals, pulses, oilseeds), each with a local photo and an estimate-only sale basket.
+
+CropVeda AI v2 is a Node.js + React application that reuses the existing trained Python models through a local Flask sidecar. The original Flask app and its static frontend were removed in the cleanup; `backend/` now holds only the Python modules the sidecar imports (models, Grad-CAM/SHAP helpers, PDF report generator, Sarvam voice helper).
+
+## Features
+
+- **Accounts** — email + password (Argon2id) or optional Google Sign-In. Server-side sessions in PostgreSQL, 30-day rolling cookie, sign out. No Farm ID.
+- **Farmer profile** — name, farm name, location and preferred language are saved once in Settings and reused in reports and prefill.
+- **Soil Health Type** (`/soil`) — upload or camera-capture a photo; predicted soil type, confidence, class probabilities, Grad-CAM heatmap with a compare slider, and an AI explanation.
+- **Crop Recommendation** (`/crop`) — N, P, K, temperature, humidity, pH and rainfall give the top 5 crops ranked by model probability, with an AI explanation.
+- **Fertilizer & Deficiency Check** (`/fertilizer`) — 19 inputs give the recommended fertilizer, confidence, top SHAP features and chart, a seven-parameter deficiency check with a 0–100 health score, and an AI explanation.
+- **Plant Disease Detection** (`/plant-disease`) — take a photo with the device camera or upload/drop one leaf photo (JPG/PNG/WebP, max 5 MB). The bundled EfficientNet-B2 model (`plant-disease/`, 76 classes across 18 crops) predicts the crop, condition or healthy status, confidence and top 5 matches. The result shows the cached leaf photo with its expiry countdown, a bundled plain-language guide (symptoms, spread, management steps, local-officer note) and an automatically generated **AI crop care guide**: what the leaf shows and the harm if ignored, how it spreads, immediate remedies, medicine and how to use it (active ingredients only, no brand names or numeric doses), medicine cards with purpose, how-to-use and safety, and before-you-act steps. When no AI provider is available, a five-section rules guide (no medicine names, officer + label guidance) is used, with **Regenerate guide** to retry. Scans are saved per user with a recent list, reopen and delete; the photo itself is never stored in the database.
+- **AI explanations on every page** — provider chain with automatic failover: any OpenAI-compatible endpoint (`LLM_*`), Groq (`openai/gpt-oss-120b`), Google Gemini (`gemini-2.5-flash` via its OpenAI-compatible endpoint) and Sarvam (`sarvam-105b`), with a deterministic agronomy-rules fallback when no provider is configured or all fail. Every note is generated in **English and Hindi together** (`translations.hi`, validated and required on each response; rules fallbacks always include it), and each AI panel has a **Read in both languages** button that shows Hindi and English one after the other. A cached explanation/guide is stored per stage/scan, and **Rewrite note** / **Regenerate guide** retries. See [docs/features/i18n.md](docs/features/i18n.md).
+- **Hindi/English interface** — the whole app switches instantly between English and हिंदी from an EN/हिं toggle on the landing page, Login/Signup, the app shell (desktop sidebar, mobile bar, drawer) and Settings. First visit follows the browser language; a profile language is adopted when no explicit choice is stored. Dates, numbers, weather labels, advisories, Mandi Bhav catalogue/notices, validation errors and status messages are all translated in-house (no new dependency, no CDN, strict CSP unchanged). The separate 11-language **Voice and report language** setting keeps powering voice summaries and PDF reports.
+- **Farm weather** (`/weather`) — powered by Google Maps Platform Weather API v1 with the key kept on the server: current conditions, today's summary with sunrise/sunset, 24-hour hourly forecast + chart, 10-day daily forecast, 24-hour rain outlook, official public alerts where available, prioritised farmer advisories (rain, spray window, irrigation, heat/cold stress, UV, thunderstorm, strong wind, fungal risk, harvest/drying window, low visibility), past 24 hours of hourly history + stats, a saved daily weather log (latest 14 days, upserted in `weather_daily_history`), an AI/rules weather field note, and a compact weather card on the Overview.
+- **Mandi Bhav — anaaj price board** (`/mandi`) — latest available CEDA Agmarknet wholesale rates for 18 anaaj across cereals & millets, pulses and oilseeds, each with a self-hosted grain photo (credits on the page), English and Hindi/local names, category tabs and search, and All India or 36 state/UT filters. Each priced card shows the modal rate per quintal (100 kg), min–max range, rate date and, when quota allows, arrival quantity in tonnes. A snapshot banner always states the data-as-of date, how many days before today it is, and that the CEDA feed lags the calendar; rates are never labelled as today's rates. An e-commerce-style **Sale basket** (sticky side panel on desktop, fixed bar + bottom sheet on mobile) adds any priced item in quintals (steppers or typed 1–10,000), keeps lines in `localStorage` (ids + quintals only), computes line values and estimated total from server prices, and is clearly labelled estimate-only (no order, payment or trader contact). The server caches prices in PostgreSQL (`mandi_price_cache`), refreshes in the background within the CEDA quota of 40 calls/hour, tracks quota headers, serves stale cached rates with a clear notice on 429/outage, and exposes setup/error states safely. Entry points: sidebar **Mandi Bhav**, Overview `mandi-peek` card.
+- **Public home page** (`/`) — a signed-out visitor sees what CropVeda AI does before signing in, with feature summaries and clear **Sign in** / **Create account** actions. A signed-in visitor still lands on the authenticated field desk. `/signup` opens the existing registration form directly.
+- **PDF report & voice summary** — on a completed test, a PDF from the existing ReportLab generator and a spoken summary from server-composed text (Sarvam translate + TTS) in 11 Indian languages.
+- **Runtime-only images** — uploaded soil and leaf photos, Grad-CAM and SHAP charts live only in `runtime/cache/analyses/<id>/` (`soil.jpg`, `leaf.jpg`, `gradcam.jpg`, `shap.png`, `report.pdf`) with a 30-minute sliding TTL. Nothing image-related is written to the database; cache is wiped on server restart.
+- **History** — paginated own analyses newest first, reopen any step, delete with confirmation; the History page also links to saved leaf scans.
+- **Security** — parameterised SQL, strict Zod validation, Helmet CSP, CSRF tokens + Origin checks, rate limits, Sharp-normalised uploads, owner-only artifact and leaf-photo routes, generic error messages.
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Web API | Node.js 22, Express 5 (ESM) |
+| Database | PostgreSQL (Supabase; PG 14+), `pg` with parameterised SQL and JSONB |
+| Sessions | `express-session` + `connect-pg-simple` (`user_sessions`) |
+| Passwords / Google | `@node-rs/argon2` (Argon2id), `google-auth-library` |
+| Uploads | `multer` memory storage + `sharp` (decode, rotate, resize ≤ 1024 px, JPEG) |
+| Validation / security | `zod`, `helmet`, `express-rate-limit`, custom CSRF middleware, `pino` logging |
+| Frontend | React 19, Vite 8, React Router 7, plain CSS design tokens, self-hosted Fontsource fonts (Fraunces, Instrument Sans, JetBrains Mono), `lucide-react` |
+| ML sidecar | Python 3.13, Flask, existing PyTorch ResNet18 / scikit-learn / XGBoost / SHAP / Grad-CAM / ReportLab / Sarvam SDK code, plus `timm` EfficientNet-B2 for leaf disease detection |
+| AI explanations | OpenAI-compatible `LLM_*` → Groq `openai/gpt-oss-120b` → Gemini `gemini-2.5-flash` (OpenAI-compatible) → Sarvam `sarvam-105b`, automatic failover, rules fallback |
+| Weather | Google Maps Platform Weather API v1 (server-side key, in-memory TTL caches), Open-Meteo geocoder for town search, deterministic advisories, PostgreSQL daily log |
+| Mandi Bhav | CEDA Agmarknet API (server-side Bearer key, 40 requests/hour quota), PostgreSQL shared price/quota cache with TTL, bounded parallel refresh, local WebP grain photos, `localStorage` sale basket |
+| Tests | `node --test` + `supertest` + `node:assert`, pytest suite for the retained Python modules (23 tests) |
+
+## Documentation map
+
+| Document | What it covers |
+|---|---|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, folder map, startup order, request flows, runtime cache, security, extension guide |
+| [docs/API.md](docs/API.md) | Every v2 route: auth, CSRF, request fields, responses, errors |
+| [docs/DATABASE.md](docs/DATABASE.md) | `users`, `user_sessions`, `analyses`, `weather_daily_history`, `plant_disease_scans`, `mandi_price_cache` tables, setup, queries |
+| [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | Accepted requirements and verification results |
+| [docs/features/i18n.md](docs/features/i18n.md) | App-wide Hindi/English i18n, dictionaries, EN/हिं toggle, server-message mapping, bilingual AI explanation contract and "Read in both languages" button |
+| [docs/features/mandi-bhav.md](docs/features/mandi-bhav.md) | CEDA Agmarknet setup, quota-safe cache and refresh, 18-item catalog and photos, price board, basket estimate, page states |
+| [docs/features/public-home.md](docs/features/public-home.md) | Signed-out landing page, feature overview, sign-in and create-account entry points |
+| [docs/features/plant-disease.md](docs/features/plant-disease.md) | Leaf model, 18-crop coverage, camera/upload flow, bundled guide, AI crop care guide and medicine cards, photo cache expiry, page |
+| [docs/features/weather.md](docs/features/weather.md) | Google Weather setup, farm advisories, history, daily log, AI field note and Weather page |
+| [docs/features/soil-analysis.md](docs/features/soil-analysis.md) | Photo upload, soil prediction, Grad-CAM, three-step analysis flow |
+| [docs/features/soil-health-scoring.md](docs/features/soil-health-scoring.md) | Scoring thresholds, deficiencies, recommendations |
+| [docs/features/explainability.md](docs/features/explainability.md) | Grad-CAM and SHAP in v2, AI explanation service and rules fallback |
+| [docs/features/soil-health-report.md](docs/features/soil-health-report.md) | PDF report endpoint and generator |
+| [docs/features/voice-report.md](docs/features/voice-report.md) | Server-composed voice summary via Sarvam |
+| [docs/features/history.md](docs/features/history.md) | History page, reopen and delete, artifact expiry |
+| [CHANGELOG.md](CHANGELOG.md) | Changes made to this repo |
+
+## Quick start
+
+### 1. Prerequisites
+
+- Node.js 20.11+ (verified on Node 22.14).
+- Python 3.13 with the packages listed below (needed for the ML sidecar and pytest).
+- PostgreSQL 14+ (verified against Supabase PostgreSQL 17).
+- Optional: `GROQ_API_KEY` / `GEMINI_API_KEY` (alias `Gemini_API_Key`) / `LLM_API_KEY` / `SARVAM_API_KEY` for AI explanations, the AI crop care guide and voice summaries (Sarvam is also used for voice); `GOOGLE_CLIENT_ID` for Google Sign-In; `GOOGLE_WEATHER_API_KEY` (Google Maps Platform Weather API) for the farm weather dashboard; `CEDA_API_KEY` for Mandi Bhav (CEDA Agmarknet). Everything else works without them (AI falls back to agronomy rules; the Weather and Mandi Bhav pages show setup steps until their keys are configured).
+
+### 2. Install dependencies
+
+```bash
+npm install
+pip install Flask numpy torch torchvision timm scikit-learn joblib xgboost shap matplotlib Pillow grad-cam reportlab sarvamai python-dotenv pytest pytest-cov
+```
+
+The command above is the verified set (torch 2.12.1 + torchvision 0.27.1, timm 1.0.32, etc.). It covers the sidecar (`ml_service/`), the retained modules under `backend/`, and `pytest`; legacy Flask/DB packages (Flask-Cors, SQLAlchemy, psycopg2-binary, OpenCV) are no longer required. `timm` is only needed for leaf scans: without it (or without the files in `plant-disease/`) the rest of the app still works and `POST /api/plant-disease` returns 503 `PLANT_MODEL_UNAVAILABLE`.
+
+### 3. Configure environment
+
+Copy `.env.example` to `.env` in the project root and fill it in. Never commit `.env` or paste its values into docs, issues or chat.
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `DATABASE_URL` | Yes | PostgreSQL connection string (SSL is auto-negotiated; `sslmode=require` supported) |
+| `SESSION_SECRET` | Yes | Cookie signing secret, at least 32 characters |
+| `ML_INTERNAL_TOKEN` | Yes | Shared secret between the Node server and the Python sidecar, at least 16 characters |
+| `PORT`, `HOST` | No | Node server address (defaults `127.0.0.1:4000`) |
+| `NODE_ENV`, `APP_ORIGIN`, `TRUST_PROXY`, `LOG_LEVEL` | No | Runtime mode, public origin for CSRF checks, proxy hops, log level |
+| `COOKIE_SECURE` | No | `true` only behind HTTPS (defaults to `true` when `NODE_ENV=production`) |
+| `ARTIFACT_TTL_MINUTES`, `ARTIFACT_CLEANUP_INTERVAL_SECONDS`, `UPLOAD_MAX_BYTES` | No | Runtime cache TTL (default 30 min), cleanup period, upload limit (default 5 MB) |
+| `ML_SERVICE_AUTOSTART`, `ML_SERVICE_HOST`, `ML_SERVICE_PORT`, `ML_SERVICE_URL`, `PYTHON_BIN` | No | Python sidecar launch and address (default `127.0.0.1:5055`, autostart on) |
+| `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_TIMEOUT_MS` | No | Priority 1 OpenAI-compatible provider; `LLM_TIMEOUT_MS` is the per-provider timeout budget (default 25000 so one bilingual English + Hindi note fits, 1000–60000) |
+| `GROQ_API_KEY`, `GROQ_MODEL`, `GROQ_BASE_URL` | No | Priority 2 Groq provider (default model `openai/gpt-oss-120b`; `gpt-oss` models use low reasoning effort) |
+| `GEMINI_API_KEY` (alias `Gemini_API_Key`), `GEMINI_MODEL`, `GEMINI_BASE_URL` | No | Priority 3 Google Gemini through its OpenAI-compatible endpoint (default model `gemini-2.5-flash`) |
+| `SARVAM_API_KEY`, `SARVAM_CHAT_MODEL` | No | Priority 4 Sarvam AI for explanations (`sarvam-105b`) and voice summaries |
+| `GOOGLE_CLIENT_ID` | No | Google Identity Services client ID. When empty the Google button is hidden and `/api/auth/google` returns 503 |
+| `GOOGLE_WEATHER_API_KEY` | No | Google Maps Platform Weather API v1 key (enable "Weather API" in Google Cloud). Server-side only; never sent to the browser or logs. The misspelled legacy alias `GOOGLE_WETHER_API` is still read with a startup warning. When empty the Weather page shows setup steps and other pages work normally |
+| `WEATHER_TIMEOUT_MS` | No | Per-request timeout for Google Weather feeds in ms (2000–60000, default 12000) |
+| `CEDA_API_KEY` | No | CEDA Agmarknet API key for Mandi Bhav (sent as `Authorization: Bearer …` from the server only; never returned, logged or bundled). When empty the Mandi Bhav page shows setup steps and returns `{ configured: false }`; other pages keep working |
+| `CEDA_BASE_URL` | No | CEDA Agmarknet base URL (default `https://api.ceda.ashoka.edu.in/v1/agmarknet`) |
+| `CEDA_TIMEOUT_MS` | No | Per-request timeout for CEDA Agmarknet price/quantity calls in ms (2000–150000, default 90000; CEDA queries slow down with wider date ranges) |
+| `MANDI_CACHE_TTL_MINUTES` | No | Mandi price/quantity cache TTL in minutes (5–10080, default 360 = 6 hours) |
+| `MANDI_CACHE_NAMESPACE` | No | Cache key namespace inside `mandi_price_cache` (default `v1`); tests use a scratch namespace so they never touch live rows |
+| `SOIL_CACHE_DIR` | No | Override the runtime cache directory (default `runtime/cache`) |
+
+Configured AI providers are tried in the order `LLM_API_KEY` → `GROQ_API_KEY` → `GEMINI_API_KEY` / `Gemini_API_Key` → `SARVAM_API_KEY`; the next provider takes over on timeout, HTTP error or invalid JSON. With none set (or when all fail), explanations use the built-in rules. Voice summaries always use Sarvam.
+
+### 4. Prepare the database
+
+```bash
+npm run db:setup
+```
+
+This applies [`schema.sql`](schema.sql) idempotently: it creates `users`, `user_sessions`, `analyses`, `weather_daily_history`, `plant_disease_scans` and `mandi_price_cache`. Re-run it after pulling changes that add tables (it is safe on existing data).
+
+### 5. Build and run
+
+```bash
+npm run build   # builds web/dist (React frontend)
+npm start       # starts the Node API + serves web/dist + auto-starts the Python ML sidecar
+```
+
+Open <http://127.0.0.1:4000>. First start takes roughly 30–40 seconds while the sidecar loads the soil, crop and fertilizer models; the leaf model loads on the first plant scan (a few seconds more on CPU). `GET /api/health` reports `{ ok, database, mlService }` until the server and sidecar are ready. Camera capture needs `localhost`, `127.0.0.1` or HTTPS; on a plain-HTTP LAN address the page explains this and upload still works.
+
+- Frontend development: `npm run dev:web` (Vite on port 5173, proxies `/api` to 4000) while `npm start` runs the API.
+- Layout/visual changes require `npm run build` and a server restart (or rely on Vite dev server).
+- The Python sidecar is managed by the Node process when `ML_SERVICE_AUTOSTART=true`; logs go to `runtime/logs/`.
+
+### 6. Run tests and checks
+
+```bash
+npm run lint      # ESLint (server + web/src)
+npm test          # Node API/unit tests against the configured database (several min on remote DB)
+npm run test:py   # pytest suite for the retained Python modules, 23 tests
+npm audit --omit=dev
+```
+
+Last verified runs on 2026-12-31: lint clean; `npm run build` succeeded (`web/dist/assets/index-*.js` 653.71 kB, only the pre-existing >500 kB chunk warning); `node web/scripts/check-i18n.mjs` reports 1,227 keys and 828 literal `t()` calls across 45 files. Full `npm test` (`node --test --test-concurrency=1`, 292.9 s against remote Supabase): **153 tests, 141 pass, 12 fail** — every failure is in the two DB-backed Mandi suites (`mandi service (CEDA Agmarknet cache)` 11, `mandi routes (configured)` 1) from the paused district-wise Mandi work; AI, API, Google sign-in, guards/limits, artifact cache, config, mlClient, plant disease (API + knowledge), soil health and weather suites all pass. A focused non-DB run after the bilingual changes (`weather`, `plantDisease`, `plantKnowledge`, `ai`, `config`, `soilHealth`, `mlClient`, `artifactCache`) passed **100/100**. Pytest **23 passed** (last run 2026-12-30; 5 pre-existing scikit-learn pickle warnings); `npm audit --omit=dev` 0 vulnerabilities. Node tests need a reachable PostgreSQL database because they exercise the real `users`/`analyses`/`weather_daily_history`/`plant_disease_scans`/`mandi_price_cache` tables and clean up their own `@cropveda.test` rows; the Mandi suite uses a scratch cache namespace and fake CEDA fetch, so it never spends live quota or touches live `v1` cache rows.
+
+Hindi/English UI and bilingual AI notes live-verified in the in-app browser on 2026-12-31: landing, Login/Signup, Overview, Soil, Crop, Fertilizer (Hindi verdict, SHAP labels, parameter cards, deficiency notices, AI note + English block + regenerate), Plant Disease (scan, bundled-guide notice, AI crop care guide + medicine cards, bilingual toggle, EN switch), Weather, Mandi Bhav, History, Settings and 404 — no console/CSP errors and no horizontal page overflow at 360, 768 and 1440 px (long account emails in profile cards now wrap; the only 360 px overflow, `.wx-hours-strip`, is an intended horizontal scroller). Earlier live checks (2026-12-30) covered Groq (`openai/gpt-oss-120b`) five-section crop guides with medicine cards, guide regeneration, provider failover/fallback, and **Mandi Bhav**: live CEDA Agmarknet data (feed anchor `2025-10-30`; All India board filled to 18 priced anaaj + 15 arrival quantities after the hourly quota reset), headless Chrome at 1440×900 and 360×800 in a spent-quota partial run (39/39 checks, exposed `MANDI_BUSY` 503 for an uncached state) and a full-board run (36/36 checks including a 12-press Tab focus trap in the mobile basket sheet), with no console errors or horizontal overflow. Google Sign-In live button still returns 403 until the app origins are registered in Google Cloud (see Known limits).
+
+## Project structure
+
+```text
+fullstack-Soil/
+├── server/
+│   ├── src/
+│   │   ├── index.js              # boot: config, DB check, cache init, sidecar, HTTP server, graceful shutdown
+│   │   ├── app.js                # Express app, Helmet/CSP, sessions, CSRF, routes, static + SPA fallback
+│   │   ├── config.js             # env parsing and validation
+│   │   ├── db.js                 # pg Pool factory and SSL selection
+│   │   ├── errors.js             # AppError + JSON error shape
+│   │   ├── logger.js             # pino logger (redacts secrets)
+│   │   ├── validation.js         # Zod schemas for auth, profile, crop, fertilizer, voice, weather, mandi
+│   │   ├── middleware/           # auth, csrf, validate, errorHandler
+│   │   ├── routes/               # auth.js, analyses.js, plantDisease.js, weather.js, mandi.js
+│   │   └── services/             # ai, aiHindi, agronomyKnowledge, analysisMapper, artifactCache, google,
+│   │                             # imageUpload, mandi, mandiCatalog, mlClient, options, passwords,
+│   │                             # plantDiseaseKnowledge, plantScanMapper, sidecar, soilHealth, users,
+│   │                             # weather, weatherNormalize
+│   ├── scripts/setupDb.js        # npm run db:setup
+│   └── test/                     # api, ai, artifactCache, config, mandi, mlClient, plantDisease,
+│                                 # plantKnowledge, soilHealth, weather tests + helpers
+├── ml_service/
+│   └── server.py                 # Flask sidecar: /health /meta /soil /crop /fertilizer /plant-disease /report /voice
+├── web/
+│   ├── public/grains/            # 18 local WebP grain photos (640×480) + CREDITS.md
+│   ├── src/
+│   │   ├── pages/                # Login, Overview, Soil, Crop, Fertilizer, PlantDisease, Weather, Mandi, History, Settings, NotFound
+│   │   ├── components/           # AppShell, Artifacts, ExplanationPanel, ExplainContent, LanguageToggle, UploadPanel, CameraCapture, ...
+│   │   ├── context/              # AuthContext
+│   │   ├── hooks/                # useActiveAnalysis
+│   │   ├── i18n/                 # locale store, I18nProvider, server-message mapper, hi/ dictionaries
+│   │   ├── lib/                  # api client, constants, format helpers, validation, weather helpers, mandi helpers, explanations
+│   │   └── styles/               # base.css tokens, shell.css, pages.css, mandi.css
+│   ├── scripts/check-i18n.mjs    # dictionary key checker
+│   └── vite.config.js
+├── backend/                      # retained Python modules used by sidecar (models, Grad-CAM/SHAP, plant disease, PDF, voice)
+├── models/                       # trained model artifacts (used by the sidecar)
+├── plant-disease/                # leaf disease model: best_indian_crop_disease_effnetb2.pth, class_labels.json, notebook
+├── tests/                        # pytest suite for the retained Python modules (23 tests)
+├── runtime/                      # gitignored: cache/, logs/, smoke.mjs
+├── schema.sql                    # idempotent DDL for v2 tables
+├── docs/                         # architecture, API, DB, requirements, feature docs
+├── .env.example
+├── eslint.config.js
+└── package.json
+```
+
+### Model files in `models/`
+
+| File | Used by | Notes |
+|---|---|---|
+| `best_soil_resnet18.pth` | `backend/inference/soil_model.py` via sidecar | ResNet18 checkpoint; reads `model_state_dict` + `class_names` if present, else 5 default classes |
+| `crop_recommendation_model.pkl` | `backend/inference/crop_model.py` via sidecar | Pickled sklearn model; 7 features; returns a lowercase crop name |
+| `fertilizer_xgb_model.json` | `backend/inference/fertilizer_model.py` via sidecar | Preferred XGBoost model |
+| `fertilizer_xgb_model.pkl` | same | Fallback when the JSON file is missing |
+| `ordinal_encoder.pkl` | fertilizer + SHAP | Encodes the 7 categorical features |
+| `target_encoder.pkl` | fertilizer + SHAP | Decodes the 7 fertilizer classes |
+
+### Plant disease model files in `plant-disease/`
+
+| File | Used by | Notes |
+|---|---|---|
+| `best_indian_crop_disease_effnetb2.pth` | `backend/inference/plant_disease_model.py` via sidecar | `tf_efficientnet_b2.ns_jft_in1k` checkpoint (~30 MB); loaded lazily on the first leaf scan |
+| `class_labels.json` | same | Ordered 76 labels (`Crop___Condition`) across 18 crops |
+| `plant_disease.ipynb` | nothing at runtime | Training notebook kept for reference. Its first cell contains a plaintext Kaggle token that should be revoked/rotated and removed before sharing |
+| `last_checkpoint.pth` | nothing | Leftover training checkpoint (~94 MB); safe to delete if disk space matters |
+
+## Legacy cleanup
+
+The old Flask app (`backend/app.py`), its static UI (`frontend/`), the legacy-only helpers (`backend/database.py`, `model.py`, `preprocessing.py`, `augmentation.py`, `inference/fusion.py`, `backend/requirements.txt`), the legacy Flask tests and the `soil_records` table were removed. `backend/` keeps only the modules the Python sidecar imports: `inference/` (soil, crop, fertilizer, plant disease, Grad-CAM, SHAP), `report/report_generator.py` and `sarvam_voice.py`. Port 5000 is no longer used.
+
+## Known limits
+
+- Single Node instance only. Runtime images are local to the machine and are cleared on restart, so after a restart pages show an "image no longer available" placeholder while all predictions, explanations, history, reports and voice still work. Leaf photos expire the same way; saved leaf scans keep their result, bundled guide and AI crop care guide.
+- Plant disease detection recognises one leaf from 18 crops (76 classes from the bundled notebook). It is a decision aid, not a lab diagnosis or prescription. The AI crop care guide may suggest active ingredients with formulation (no brand names or numeric doses; banned ingredients and numeric-dose cards are dropped server-side), but farmers must follow the printed product label and confirm with a local agriculture officer or Krishi Vigyan Kendra. Unusual crops, multiple leaves or field-wide problems are out of scope. When every AI provider is unavailable the rules guide names no medicine.
+- Leaf camera capture uses the browser camera inside the page, so `http://127.0.0.1`, `http://localhost` or HTTPS is required; plain-HTTP LAN origins show an explanation and keep file upload available.
+- No password reset, email verification or MFA (out of scope for v2).
+- Google Sign-In is implemented and unit-tested with mocked verification; it requires a real `GOOGLE_CLIENT_ID` and browser origin registration to use live.
+- No deployment configuration (Dockerfile/CI) is included; for production set `NODE_ENV=production`, HTTPS via a reverse proxy, `COOKIE_SECURE=true`, `TRUST_PROXY` and restrict `APP_ORIGIN`.
+- When a provider fails or returns invalid JSON the next configured provider is tried; offline rules explanations are used when no AI key is configured or all providers fail. The UI labels the source (`AI-assisted · model` or `Agronomy guide`) and the rules footnote explains when the live AI was unavailable. Rules guides never name medicines or doses.
+- The Python sidecar is single-process and loads models once; a sidecar crash makes analysis/report/voice endpoints return 503 until the Node server is restarted.
+- Weather data needs outbound HTTPS from the Node server to `weather.googleapis.com` and `geocoding-api.open-meteo.com`, and a Google Cloud project with the Weather API enabled and billing/quota available. Weather caches are in-memory and reset on restart. Google's hourly history covers the last 24 hours only; longer history is the CropVeda AI daily log, which grows by one row per day the user opens the Weather page (latest 14 shown). Official public alerts are not available in every country/region — when Google returns 404 for alerts the dashboard quietly shows no official alerts, while advisories are still computed locally. Advisories are decision aids, not official warnings, and there is no minute-by-minute nowcast or rain radar.
+- Mandi Bhav depends on outbound HTTPS from the Node server to the CEDA Agmarknet API and a valid `CEDA_API_KEY`. CEDA allows only **40 requests per hour per key**, shared by every user of the server, and its queries are slow (roughly 7–20 s for a 7-day range, ~25 s for 30 days, ~55 s for 90 days in live probes). Prices and arrival quantities are therefore cached in `mandi_price_cache` (default 6 h TTL) and refreshed in one single-flight background job per state with a short request wait then polling; the first load for a new state can show partial cards that fill in over roughly a minute. The CEDA feed itself can lag the calendar date and its date range is the only date information available — the page always shows "Latest available rates" with the data-as-of date and days-before-today, never "today's rate". The latest live check on 2026-12-30 found the feed's newest rows dated 30 Oct 2025, so the UI is built around the latest available snapshot; some states or items may have no trade rows (calm empty cards) and arrival quantities are skipped when quota is low. When quota is spent and a state has no saved prices, `/api/mandi/overview` returns 503 `MANDI_BUSY` with retry minutes. The catalog is a curated 18 anaaj basket, not all Agmarknet commodities, and prices are modal rates across mandis in the selected state (All India by default), not a specific mandi quote. Basket values are estimates only — nothing is ordered, paid for or sent to a trader.
