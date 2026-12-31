@@ -2,6 +2,33 @@
 
 Newest first.
 
+## 2026-12-31 — Vercel deployment (Container Runtime) and production verification
+
+### Added
+
+- **Vercel Container Runtime deployment**: the whole app now runs at **<https://cropveda-ai.vercel.app>** (project `cropveda-ai`, region `dub1`) as a single container built from the new root [`Dockerfile`](Dockerfile) — multi-stage: Node 22 builds the React SPA, a production-only `node_modules` stage, then a `python:3.13-slim-bookworm` runtime with Node 22 binary, a pinned CPU-only `/opt/venv` from [`ml_service/requirements.txt`](ml_service/requirements.txt), the retained models and `server/`, `backend/`, `ml_service/`, `web/dist`; non-root user `cropveda`, `PORT=80`, healthcheck-free. The Node server auto-starts the Python ML sidecar inside the same container (sharing `/tmp/cropveda-cache` via `SOIL_CACHE_DIR`) with no code-path changes to the ML bridge.
+- [`vercel.json`](vercel.json) (`framework: "container"`, `regions: ["dub1"]`), [`.dockerignore`](.dockerignore) (keeps `.env`, `node_modules`, `web/dist`, `runtime`, `last_checkpoint.pth`, tests and docs out of the image), `ml_service/requirements.txt` (pinned CPU torch 2.9.1+cpu, Flask, scikit-learn, xgboost, shap, timm, reportlab, gTTS/Sarvam helpers, etc.), and `docs/features/deployment.md` (how it works, env var names, pooler URL rule, limits, verification table).
+- Production env vars (Vercel project, sensitive, production only): `APP_ORIGIN`, `CEDA_API_KEY`, `COOKIE_SECURE`, `DATABASE_URL`, `GEMINI_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_WEATHER_API_KEY`, `GROQ_API_KEY`, `ML_INTERNAL_TOKEN`, `ML_SERVICE_AUTOSTART`, `ML_SERVICE_URL`, `NODE_ENV`, `SARVAM_API_KEY`, `SESSION_SECRET`, `SOIL_CACHE_DIR`, `TRUST_PROXY`, `UPLOAD_MAX_BYTES=4400000`.
+
+### Changed
+
+- `server/src/index.js`: if the ML sidecar cannot start or is unhealthy, the server logs `ML sidecar unavailable; continuing without ML services` and keeps serving (health reports `mlService:false`, ML routes return 503) instead of exiting the process. `SIGTERM` shutdown still stops the child sidecar for container scale-down.
+- `.gitignore`: adds `.vercel/` (local Vercel CLI link metadata).
+
+### Fixed
+
+- **Container crash loop `FUNCTION_INVOCATION_FAILED`**: caused by `DATABASE_URL` carrying `?sslmode=require`; newer `pg`/`pg-connection-string` treats `require` as `verify-full` and TLS failed with `self-signed certificate in certificate chain` during the startup DB check. Production now uses the Supabase transaction pooler URL (`aws-1-eu-west-1.pooler.supabase.com:6543`, user `postgres.<ref>`) **without** query parameters, so `db.js`'s `sslConfigFor()` selects `{ rejectUnauthorized: false }`.
+- Production env had `ML_SERVICE_AUTOSTART=false`; set to `true` so the sidecar starts with the container.
+
+### Verified
+
+- Vercel deployment `dpl_E3GriGRVEoKZaRn4VF4kvLygzZ3Z` ready in 215 s (container build), runtime `container`, memory 2048 MB, timeout 300 s, aliases `cropveda-ai.vercel.app` and `cropveda-ai-navneet-17db.vercel.app`.
+- Live smoke on `https://cropveda-ai.vercel.app`: `/api/health` → `{"ok":true,"database":true,"mlService":true}`; `/`, `/login`, `/signup`, `/fertilizer` → 200 app HTML (no Vercel SSO page) with CSP/HSTS; hashed assets immutable-cached; `/api/meta`, `/api/auth/session` OK (config `maxUploadBytes: 4400000`).
+- Live E2E on Vercel: register (201, `Secure; HttpOnly; SameSite=Lax` cookie) → soil upload 3.7 s → crop 2.6 s → fertilizer 2.9 s → bilingual AI explanation 1.8 s → PDF report 0.5 s (`%PDF-`, 66 KB) → Hindi voice WAV 7.3 s → plant-disease scan 11.2 s first call (lazy model load) → photo fetch → updates/deletes → logout; weather overview (Nashik, `fresh=1`) 1.1 s with 10 daily rows; Mandi overview 2.2 s from PostgreSQL/CEDA cache. First request after deploy cold start took ~16 s for the sidecar.
+- Local Docker image (`cropveda-ai:local`, port 8080) passed the same full E2E flow including plant scan, voice and PDF; `/api/health` healthy.
+- After changes: `npm run lint` clean, `npm run build` succeeds (pre-existing chunk-size warning only), `node web/scripts/check-i18n.mjs` OK (1,227 keys, 828 calls, 45 files), focused non-DB Node tests 100/100 pass. Temporary QA accounts (`qa.*@example.com`) used for verification were deleted from PostgreSQL; no secrets were committed.
+- Not verified / manual: Google Sign-In live on the Vercel origin still returns 403 until `https://cropveda-ai.vercel.app` is added to the Google Cloud OAuth client's Authorized JavaScript origins; Vercel build takes several minutes per deploy; sidecar-open restart after 5 min idle adds ~15–20 s and clears `/tmp` artifacts.
+
 ## 2026-12-31 — App-wide Hindi/English i18n, bilingual AI notes and CropVeda AI brand
 
 ### Added

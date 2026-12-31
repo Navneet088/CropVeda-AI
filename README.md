@@ -58,6 +58,7 @@ CropVeda AI v2 is a Node.js + React application that reuses the existing trained
 | [docs/features/soil-health-report.md](docs/features/soil-health-report.md) | PDF report endpoint and generator |
 | [docs/features/voice-report.md](docs/features/voice-report.md) | Server-composed voice summary via Sarvam |
 | [docs/features/history.md](docs/features/history.md) | History page, reopen and delete, artifact expiry |
+| [docs/features/deployment.md](docs/features/deployment.md) | Vercel Container Runtime deployment: Dockerfile, env vars, Supabase pooler URL, limits, verification |
 | [CHANGELOG.md](CHANGELOG.md) | Changes made to this repo |
 
 ## Quick start
@@ -142,6 +143,16 @@ Last verified runs on 2026-12-31: lint clean; `npm run build` succeeded (`web/di
 
 Hindi/English UI and bilingual AI notes live-verified in the in-app browser on 2026-12-31: landing, Login/Signup, Overview, Soil, Crop, Fertilizer (Hindi verdict, SHAP labels, parameter cards, deficiency notices, AI note + English block + regenerate), Plant Disease (scan, bundled-guide notice, AI crop care guide + medicine cards, bilingual toggle, EN switch), Weather, Mandi Bhav, History, Settings and 404 — no console/CSP errors and no horizontal page overflow at 360, 768 and 1440 px (long account emails in profile cards now wrap; the only 360 px overflow, `.wx-hours-strip`, is an intended horizontal scroller). Earlier live checks (2026-12-30) covered Groq (`openai/gpt-oss-120b`) five-section crop guides with medicine cards, guide regeneration, provider failover/fallback, and **Mandi Bhav**: live CEDA Agmarknet data (feed anchor `2025-10-30`; All India board filled to 18 priced anaaj + 15 arrival quantities after the hourly quota reset), headless Chrome at 1440×900 and 360×800 in a spent-quota partial run (39/39 checks, exposed `MANDI_BUSY` 503 for an uncached state) and a full-board run (36/36 checks including a 12-press Tab focus trap in the mobile basket sheet), with no console errors or horizontal overflow. Google Sign-In live button still returns 403 until the app origins are registered in Google Cloud (see Known limits).
 
+### 7. Deploy (Vercel Container Runtime)
+
+Production runs at **<https://cropveda-ai.vercel.app>** as one container built from the root [`Dockerfile`](Dockerfile): Node 22 + Express, the built React SPA (`web/dist`) and the Python ML sidecar (Python 3.13 venv with CPU PyTorch) in the same image, with Vercel routing traffic to port 80. Full details, env table, limits and verification are in [`docs/features/deployment.md`](docs/features/deployment.md).
+
+- `vercel.json` sets `"framework": "container"` and `"regions": ["dub1"]`; the project is `cropveda-ai`.
+- Production env vars (names only): `DATABASE_URL` (Supabase **transaction pooler** `...pooler.supabase.com:6543` URL **without** `sslmode`), `SESSION_SECRET`, `ML_INTERNAL_TOKEN`, `APP_ORIGIN=https://cropveda-ai.vercel.app`, `NODE_ENV=production`, `TRUST_PROXY=1`, `COOKIE_SECURE=true`, `SOIL_CACHE_DIR=/tmp/cropveda-cache`, `UPLOAD_MAX_BYTES=4400000` (under Vercel's 4.5 MB body cap), `ML_SERVICE_AUTOSTART=true`, `ML_SERVICE_URL=http://127.0.0.1:5055`, plus optional feature keys `GEMINI_API_KEY`, `GROQ_API_KEY`, `SARVAM_API_KEY`, `GOOGLE_WEATHER_API_KEY`, `GOOGLE_CLIENT_ID`, `CEDA_API_KEY`.
+- Deploy: `npx --yes vercel@latest deploy --prod --force`; check `curl https://cropveda-ai.vercel.app/api/health` → `{"ok":true,"database":true,"mlService":true}`.
+- Local container test: `docker build -t cropveda-ai:local .` then `docker run --rm --env-file <env> -p 8080:8080 cropveda-ai:local` (see the deployment doc for the env values).
+- Caveats: Hobby containers scale down after 5 minutes idle, so the first request afterwards pays a ~15–20 s Python/model cold start; `/tmp` artifacts (Grad-CAM/SHAP images, leaf photos, generated PDFs) are per-instance and lost on restart, while sessions, analyses and scans persist in PostgreSQL. Google Sign-In on the Vercel origin needs `https://cropveda-ai.vercel.app` in the Google Cloud OAuth client's Authorized JavaScript origins.
+
 ## Project structure
 
 ```text
@@ -165,7 +176,8 @@ fullstack-Soil/
 │   └── test/                     # api, ai, artifactCache, config, mandi, mlClient, plantDisease,
 │                                 # plantKnowledge, soilHealth, weather tests + helpers
 ├── ml_service/
-│   └── server.py                 # Flask sidecar: /health /meta /soil /crop /fertilizer /plant-disease /report /voice
+│   ├── server.py                 # Flask sidecar: /health /meta /soil /crop /fertilizer /plant-disease /report /voice
+│   └── requirements.txt          # pinned CPU-only Python deps used by the Docker image (and manual installs)
 ├── web/
 │   ├── public/grains/            # 18 local WebP grain photos (640×480) + CREDITS.md
 │   ├── src/
@@ -185,6 +197,9 @@ fullstack-Soil/
 ├── runtime/                      # gitignored: cache/, logs/, smoke.mjs
 ├── schema.sql                    # idempotent DDL for v2 tables
 ├── docs/                         # architecture, API, DB, requirements, feature docs
+├── Dockerfile                    # Vercel container image: web build + prod Node deps + Python 3.13 ML venv
+├── .dockerignore                 # keeps .env, node_modules, web/dist, runtime and tests out of the image
+├── vercel.json                   # Container framework preset, dub1 region
 ├── .env.example
 ├── eslint.config.js
 └── package.json
@@ -221,7 +236,8 @@ The old Flask app (`backend/app.py`), its static UI (`frontend/`), the legacy-on
 - Leaf camera capture uses the browser camera inside the page, so `http://127.0.0.1`, `http://localhost` or HTTPS is required; plain-HTTP LAN origins show an explanation and keep file upload available.
 - No password reset, email verification or MFA (out of scope for v2).
 - Google Sign-In is implemented and unit-tested with mocked verification; it requires a real `GOOGLE_CLIENT_ID` and browser origin registration to use live.
-- No deployment configuration (Dockerfile/CI) is included; for production set `NODE_ENV=production`, HTTPS via a reverse proxy, `COOKIE_SECURE=true`, `TRUST_PROXY` and restrict `APP_ORIGIN`.
+- Vercel deployment uses the Container Runtime beta, one container for Node + the Python sidecar (2 GB memory / 1 vCPU / 300 s max duration on Hobby; image ~3.5 GB uncompressed). Containers scale down after 5 minutes idle, so the first request afterwards waits ~15–20 s for the sidecar to load models, and `/tmp/cropveda-cache` artifacts do not survive a restart (DB rows do). Request bodies above Vercel's 4.5 MB cap are rejected by the platform before reaching the app, so production sets `UPLOAD_MAX_BYTES=4400000`. Git auto-deploy is not connected; deploy with `vercel deploy --prod` (see [`docs/features/deployment.md`](docs/features/deployment.md)). Other hosts can run the same image; set `NODE_ENV=production`, HTTPS via a reverse proxy, `COOKIE_SECURE=true`, `TRUST_PROXY` and restrict `APP_ORIGIN`.
+- Vercel requires `DATABASE_URL` to use the Supabase transaction pooler (`aws-1-eu-west-1.pooler.supabase.com:6543`, user `postgres.<ref>`) with **no** `sslmode` parameter; `?sslmode=require` makes `pg` verify the certificate fully and fail with `self-signed certificate in certificate chain`.
 - When a provider fails or returns invalid JSON the next configured provider is tried; offline rules explanations are used when no AI key is configured or all providers fail. The UI labels the source (`AI-assisted · model` or `Agronomy guide`) and the rules footnote explains when the live AI was unavailable. Rules guides never name medicines or doses.
 - The Python sidecar is single-process and loads models once; a sidecar crash makes analysis/report/voice endpoints return 503 until the Node server is restarted.
 - Weather data needs outbound HTTPS from the Node server to `weather.googleapis.com` and `geocoding-api.open-meteo.com`, and a Google Cloud project with the Weather API enabled and billing/quota available. Weather caches are in-memory and reset on restart. Google's hourly history covers the last 24 hours only; longer history is the CropVeda AI daily log, which grows by one row per day the user opens the Weather page (latest 14 shown). Official public alerts are not available in every country/region — when Google returns 404 for alerts the dashboard quietly shows no official alerts, while advisories are still computed locally. Advisories are decision aids, not official warnings, and there is no minute-by-minute nowcast or rain radar.

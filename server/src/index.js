@@ -47,11 +47,9 @@ async function main() {
   try {
     sidecar = await ensureMlService({ config, logger });
   } catch (error) {
-    logger.error({ err: error.message }, 'could not start the ML sidecar');
-    cache.stop();
-    await db.end().catch(() => {});
-    process.exitCode = 1;
-    return;
+    logger?.warn({ err: error.message }, 'ML sidecar unavailable; continuing without ML services');
+    // Continue without the ML sidecar; health checks will report mlService: false
+    sidecar = { child: null, stop() {} };
   }
 
   if (config.weather.legacyKeyAlias) {
