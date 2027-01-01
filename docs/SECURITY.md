@@ -37,7 +37,7 @@ This is the remediation record for the security audit of CropVeda AI v2 (`F-01`.
 | `npm run test:py` | 28 passed (pre-existing scikit-learn unpickle warnings only) |
 | `npm audit --omit=dev` | 0 vulnerabilities |
 | Least-privilege DB role | DDL probe denied; `rolsuper`/`rolbypassrls` false; direct and pooler both verified |
-| Live production (after redeploy) | See `docs/features/deployment.md` §7 — `/api/health` returns `{"ok":true}`, security headers present, new account/privacy flows smoke-tested |
+| Live production (after redeploy) | See `docs/features/deployment.md` §7 — security smoke **14/14**, full-feature integration smoke **18/18** (soil/crop/fertilizer/AI/PDF/voice/weather/mandi/plant-disease/export/delete), and production browser UI check (signup → settings → EN/हिं toggle → delete account) with no console errors; `/api/health` returns `{"ok":true}`, security headers present |
 
 ## Residual risks and operational notes
 
