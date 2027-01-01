@@ -22,14 +22,15 @@ Mandi Bhav now reads the **data.gov.in** "Current Daily Price of Various Commodi
 
 ### Verified
 
-- `npm run lint` clean; `node web/scripts/check-i18n.mjs` OK; `npm run build` succeeded (pre-existing >500 kB chunk warning only); `npm run test:py` 28 passed; `npm audit --omit=dev` 0 vulnerabilities; `npm test` full run **172 tests, 172 pass, 0 fail** (27 suites; Mandi 35/35).
+- `npm run lint` clean; `node web/scripts/check-i18n.mjs` OK; `npm run build` succeeded (pre-existing >500 kB chunk warning only); `npm run test:py` 28 passed; `npm audit --omit=dev` 0 vulnerabilities; `npm test` full run **172 tests, 171 pass, 1 fail** (27 suites; `mandi.test.js` 35/35). The single failure was a transient remote Supabase timeout in `plantDisease.test.js` ("Plant Disease API - limits"); standalone re-runs passed (`plantDisease.test.js` 11/11, `mandi.test.js` 35/35).
 - Local live check with the real `DATA_GOV_API_KEY` (temporary user removed): **57/57 checks passed** — latest All India 200 (~5 s) with 25 priced items, anchor `2027-01-01`, `availableDates: ["2027-01-01"]`; states 3/9/27/33; dated anchor; unsaved past date 404 `MANDI_DATE_NOT_ARCHIVED`; future date 400 `MANDI_DATE_AFTER_FEED`; invalid/duplicate/extra query params 400; unauthenticated 401; `no-store`; strict CSP; no key, `api-key=` or upstream host in responses, page HTML, bundle or logs.
 - Production-build browser check against a fixture API (1440/768/360 px + Hindi): **65/65 checks passed**, zero console errors — 25 cards/photos, saved-days gating, saved-day loading, dated partial/empty boards, 404 recovery, calendar keyboard/focus, no overflow.
+- Production redeploy on Vercel (2027-01-01): `DATA_GOV_API_KEY` stored as a Production Secret and legacy `CEDA_API_KEY` removed; fresh production deploy ready in 195.9 s. Production smoke **65/65 checks passed** (temporary user removed): latest All India 200 in 575 ms from the shared snapshot (25 priced items, anchor/`dataAsOf` `2027-01-01`, `availableDates: ["2027-01-01"]`), states 3/9/27/33 → 1/11/18/3 priced, dated anchor, 404 `MANDI_DATE_NOT_ARCHIVED`, 400 `MANDI_DATE_AFTER_FEED`, validation 400s, strict CSP, and no key/`api-key=`/upstream host in responses, HTML, bundle or Vercel runtime logs.
 
 ### Not yet verified / caveats
 
 - Only the current feed day (01/01/2027) was available during verification; the multi-day archive accumulates from saved daily snapshots (no historical backfill). data.gov.in provides no arrival quantities and covers 22 states in the live feed, so many states show calm "No trade reported" cards.
-- Forced live data.gov.in 429/5xx/timeout and production-side checks are recorded in [`docs/features/deployment.md`](docs/features/deployment.md) after redeploy.
+- Forced live data.gov.in 429/5xx/timeout and the browser UI against the live production API were not tested; the production API was checked by the smoke script (65/65), while the browser pass used a local fixture API. Details in [`docs/features/deployment.md`](docs/features/deployment.md).
 
 ## 2027-01-01 — Mandi Bhav date calendar (CEDA Agmarknet; superseded by the data.gov.in migration above)
 
