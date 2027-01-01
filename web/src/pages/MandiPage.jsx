@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarDays,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   CircleAlert,
   Info,
   MapPin,
@@ -21,15 +24,22 @@ import {
   MANDI_CATEGORY_LABELS,
   MANDI_MAX_QUINTALS,
   MANDI_STATES,
+  addCalendarMonths,
+  buildCalendarMonth,
+  calendarWeekdays,
   dataAgeDays,
+  formatCalendarDay,
   formatFeedDate,
   formatFeedDateShort,
+  formatMonthYear,
   formatQuintals,
   formatRupees,
-  formatTonnes,
   loadBasket,
+  monthOrdinal,
+  parseIsoDateParts,
   sanitizeBasket,
   saveBasket,
+  todayIsoDate,
 } from '../lib/mandi.js';
 
 // Commodity names arrive from the server in English; the local name is the
@@ -141,7 +151,7 @@ function QtyStepper({ name, value, onCommit, onStep, size = 'md' }) {
 // Product card
 // ---------------------------------------------------------------------------
 
-function PriceCard({ item, quintals, onAdd, onSet, onStep, refreshing = false }) {
+function PriceCard({ item, quintals, onAdd, onSet, onStep, refreshing = false, selectedDate = null }) {
   const { t } = useI18n();
   const names = useItemNames(item);
   const price = item.price;
@@ -180,24 +190,19 @@ function PriceCard({ item, quintals, onAdd, onSet, onStep, refreshing = false })
             </p>
             <p className="mandi-card__meta tiny muted">
               <CalendarDays size={13} aria-hidden="true" />
-              <span>
-                {t('Rate of {date}', { date: formatFeedDate(price.date) })}
-                {item.arrival ? (
-                  <>
-                    {' · '}
-                    {t('Arrivals {tonnes} t', { tonnes: formatTonnes(item.arrival.tonnes) })}
-                    {item.arrival.date !== price.date ? ` (${formatFeedDateShort(item.arrival.date)})` : ''}
-                  </>
-                ) : null}
-              </span>
+              <span>{t('Rate of {date}', { date: formatFeedDate(price.date) })}</span>
             </p>
           </>
         ) : (
           <p className="mandi-card__noprice small muted">
             {item.status === 'empty'
-              ? t('No trade reported for this state in the latest feed window.')
+              ? (selectedDate
+                ? t('No trade reported for this state on {date}.', { date: formatFeedDate(selectedDate) })
+                : t('No trade reported for this state in the latest data.gov.in feed.'))
               : refreshing
-                ? t('Fetching the latest rate from CEDA Agmarknet…')
+                ? (selectedDate
+                  ? t('Fetching the rate for {date} from data.gov.in…', { date: formatFeedDate(selectedDate) })
+                  : t('Fetching the latest rate from data.gov.in…'))
                 : t('Rate not loaded yet. It will appear after the next refresh.')}
           </p>
         )}
@@ -374,6 +379,196 @@ function BasketPanel({ lines, totals, onSet, onStep, onRemove, onClear, onClose 
 }
 
 // ---------------------------------------------------------------------------
+// Date calendar
+// ---------------------------------------------------------------------------
+
+function MandiCalendar({
+  id,
+  selectedDate,
+  latestDate,
+  availableDates = [],
+  maxDate,
+  minDate,
+  onSelect,
+  onClose,
+  triggerRef,
+}) {
+  const { t } = useI18n();
+  const popoverRef = useRef(null);
+  const initialIso = selectedDate || latestDate || maxDate;
+  const initialParts = parseIsoDateParts(initialIso) || parseIsoDateParts(todayIsoDate());
+  const [view, setView] = useState({ year: initialParts.year, month: initialParts.month });
+  const openableDates = useMemo(
+    () => new Set([...availableDates, ...(latestDate ? [latestDate] : [])]),
+    [availableDates, latestDate],
+  );
+
+  // If the feed anchor arrives (or moves) while the calendar is open, never
+  // leave the view on a month after the latest available date.
+  useEffect(() => {
+    const maxParts = parseIsoDateParts(maxDate);
+    if (!maxParts) return;
+    if (monthOrdinal(view.year, view.month) > monthOrdinal(maxParts.year, maxParts.month)) {
+      setView({ year: maxParts.year, month: maxParts.month });
+    }
+  }, [maxDate, view.year, view.month]);
+
+  useEffect(() => {
+    const root = popoverRef.current;
+    if (!root) return;
+    const preferred = selectedDate || latestDate;
+    const preferredNode = preferred && /^\d{4}-\d{2}-\d{2}$/.test(preferred)
+      ? root.querySelector(`[data-day="${preferred}"]:not(:disabled)`)
+      : null;
+    const target = preferredNode || root.querySelector('[data-day]:not(:disabled)');
+    target?.focus();
+  }, [selectedDate, latestDate]);
+
+  useEffect(() => {
+    const onPointerDown = (event) => {
+      if (popoverRef.current?.contains(event.target)) return;
+      if (triggerRef.current?.contains(event.target)) return;
+      onClose(false);
+    };
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      onClose(true);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [onClose, triggerRef]);
+
+  const minParts = parseIsoDateParts(minDate) || { year: 2000, month: 0 };
+  const maxParts = parseIsoDateParts(maxDate) || parseIsoDateParts(todayIsoDate());
+  const viewOrdinal = monthOrdinal(view.year, view.month);
+  const canPrev = viewOrdinal > monthOrdinal(minParts.year, minParts.month);
+  const canNext = viewOrdinal < monthOrdinal(maxParts.year, maxParts.month);
+  const weeks = buildCalendarMonth(view.year, view.month);
+  const weekdays = calendarWeekdays();
+  const monthLabel = formatMonthYear(view.year, view.month);
+
+  function handleGridKeyDown(event) {
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key];
+    if (!step) return;
+    const buttons = Array.from(popoverRef.current?.querySelectorAll('[data-day]') || []);
+    const current = buttons.indexOf(document.activeElement);
+    if (current === -1) return;
+    event.preventDefault();
+    const target = buttons[current + step];
+    if (target && !target.disabled) target.focus();
+  }
+
+  return (
+    <div
+      className="mandi-cal"
+      id={id}
+      ref={popoverRef}
+      role="dialog"
+      aria-label={t('Choose a mandi date')}
+    >
+      <div className="mandi-cal__head">
+        <button
+          type="button"
+          className="icon-btn mandi-cal__nav"
+          onClick={() => setView(addCalendarMonths(view.year, view.month, -1))}
+          disabled={!canPrev}
+          aria-label={t('Previous month')}
+        >
+          <ChevronLeft size={18} aria-hidden="true" />
+        </button>
+        <strong className="mandi-cal__month" aria-live="polite">{monthLabel}</strong>
+        <button
+          type="button"
+          className="icon-btn mandi-cal__nav"
+          onClick={() => setView(addCalendarMonths(view.year, view.month, 1))}
+          disabled={!canNext}
+          aria-label={t('Next month')}
+        >
+          <ChevronRight size={18} aria-hidden="true" />
+        </button>
+      </div>
+
+      <table className="mandi-cal__grid" aria-label={monthLabel}>
+        <thead>
+          <tr>
+            {weekdays.map((weekday, index) => (
+              <th key={index} scope="col">
+                <span aria-hidden="true">{weekday.short}</span>
+                <span className="sr-only">{weekday.long}</span>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody onKeyDown={handleGridKeyDown}>
+          {weeks.map((week, weekIndex) => (
+            <tr key={weekIndex}>
+              {week.map((cell, cellIndex) => {
+                if (!cell) return <td key={`blank-${cellIndex}`} className="mandi-cal__blank" aria-hidden="true" />;
+                const isSelected = cell.iso === selectedDate;
+                const isLatest = cell.iso === latestDate;
+                const isAvailable = openableDates.has(cell.iso);
+                const isDisabled = !isAvailable || cell.iso < minDate || cell.iso > maxDate;
+                const isSaved = isAvailable && !isLatest && !isDisabled;
+                const dayLabel = formatCalendarDay(cell.iso);
+                let dayAriaLabel = dayLabel;
+                if (isLatest) dayAriaLabel = t('{date} · latest feed date', { date: dayLabel });
+                else if (isSaved) dayAriaLabel = t('{date} · saved day', { date: dayLabel });
+                else if (isDisabled) dayAriaLabel = t('{date} · not saved', { date: dayLabel });
+                return (
+                  <td key={cell.iso}>
+                    <button
+                      type="button"
+                      className={`mandi-cal__day${isSelected ? ' is-selected' : ''}${isLatest ? ' is-latest' : ''}${isSaved ? ' is-saved' : ''}`}
+                      data-day={cell.iso}
+                      disabled={isDisabled}
+                      aria-pressed={isSelected}
+                      aria-label={dayAriaLabel}
+                      onClick={() => onSelect(cell.iso)}
+                    >
+                      <span className="mandi-cal__num">{cell.day}</span>
+                      {isLatest ? <span className="mandi-cal__dot" aria-hidden="true" /> : null}
+                    </button>
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <div className="mandi-cal__foot">
+        <p className="mandi-cal__note tiny muted">
+          {latestDate ? (
+            <>
+              <span className="mandi-cal__dot" aria-hidden="true" />
+              {t('Latest feed date: {date}', { date: formatFeedDate(latestDate) })}
+            </>
+          ) : (
+            t('No feed day is loaded yet.')
+          )}
+        </p>
+        <p className="mandi-cal__hint tiny muted">
+          {t("data.gov.in shares only the current day's prices, so only the latest day and days already saved on this board can be opened.")}
+        </p>
+        <button
+          type="button"
+          className="btn btn--secondary btn--sm mandi-cal__reset"
+          onClick={() => onSelect(null)}
+          disabled={!selectedDate}
+        >
+          {t('Show latest available')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Supporting blocks
 // ---------------------------------------------------------------------------
 
@@ -384,7 +579,7 @@ function PhotoCredits({ items }) {
     <details className="mandi-credits">
       <summary>{t('Photo credits & data source')}</summary>
       <p className="small muted">
-        {t('Anaaj photos are self-hosted WebP copies of Wikimedia Commons files (cropped and compressed) and are shown under their own licences. Rates come from CEDA Agmarknet.')}
+        {t('Anaaj photos are self-hosted WebP copies of Wikimedia Commons files (cropped and compressed) and are shown under their own licences. Rates come from data.gov.in (Agmarknet, Ministry of Agriculture and Farmers Welfare).')}
       </p>
       <ul className="mandi-credits__list">
         {items.map((item) => (
@@ -414,7 +609,7 @@ function MandiSkeleton() {
         <div>
           <strong>{t('Loading mandi rates…')}</strong>
           <p className="small">
-            {t('The first load for a state fetches 18 anaaj from CEDA Agmarknet, which allows 40 requests an hour. The board opens right away and cards fill in as rates arrive.')}
+            {t('The first load fetches the latest daily rates for 25 anaaj from data.gov.in. The board opens right away and cards fill in as rates arrive.')}
           </p>
         </div>
       </div>
@@ -459,7 +654,7 @@ function SetupCard({ onCheck, checking, error, stillOff }) {
         <span className="eyebrow eyebrow--accent">{t('Setup needed')}</span>
         <h2 id="mandi-setup-title" className="card__title">{t('Mandi Bhav is not connected yet')}</h2>
         <p className="muted">
-          {t("Add CEDA_API_KEY to the server's .env file, run npm run db:setup once to create the price cache table, then restart the server. The key stays on the server and is never sent to the browser.")}
+          {t("Add DATA_GOV_API_KEY to the server's .env file, run npm run db:setup once to create the price cache table, then restart the server. The key stays on the server and is never sent to the browser.")}
         </p>
       </div>
       {error ? (
@@ -472,7 +667,7 @@ function SetupCard({ onCheck, checking, error, stillOff }) {
         <div className="alert alert--info" role="note">
           <Info size={17} aria-hidden="true" />
           <span>
-            {t('Still not detected. Check that CEDA_API_KEY is set in the server environment and restart the Node server.')}
+            {t('Still not detected. Check that DATA_GOV_API_KEY is set in the server environment and restart the Node server.')}
           </span>
         </div>
       ) : null}
@@ -524,6 +719,8 @@ function MandiBoard({
   onReload,
 }) {
   const { t, localize } = useI18n();
+  const selectedDate = data.selectedDate || null;
+  const isDated = Boolean(selectedDate);
   const ageDays = dataAgeDays(data.dataAsOf);
   const snapshotFresh = ageDays !== null && ageDays <= 2;
   const refreshing = Boolean(data.refreshing);
@@ -537,7 +734,10 @@ function MandiBoard({
   return (
     <>
       <div className="mandi-banners">
-        <div className={`mandi-snapshot${data.dataAsOf ? (snapshotFresh ? '' : ' mandi-snapshot--lag') : ''}`} role="note">
+        <div
+          className={`mandi-snapshot${!isDated && data.dataAsOf ? (snapshotFresh ? '' : ' mandi-snapshot--lag') : ''}`}
+          role="note"
+        >
           <span className="mandi-snapshot__icon" aria-hidden="true">
             {refreshing && !data.dataAsOf ? (
               <span className="spinner" aria-hidden="true" />
@@ -548,22 +748,38 @@ function MandiBoard({
           <div className="grow">
             <strong>
               {data.dataAsOf
-                ? t('Latest available rates: {date}', { date: formatFeedDate(data.dataAsOf) })
+                ? (isDated
+                  ? t('Mandi rates for {date}', { date: formatFeedDate(data.dataAsOf) })
+                  : t('Latest available rates: {date}', { date: formatFeedDate(data.dataAsOf) }))
                 : refreshing
-                  ? t('Fetching latest mandi rates')
-                  : t('Rates are not available for this state yet')}
+                  ? (isDated
+                    ? t('Fetching mandi rates for {date}', { date: formatFeedDate(selectedDate) })
+                    : t('Fetching latest mandi rates'))
+                  : (isDated
+                    ? t('No trade reported for {date}', { date: formatFeedDate(selectedDate) })
+                    : t('Rates are not available for this state yet'))}
               {data.state?.name ? <span className="mandi-snapshot__state"> · {t(data.state.name)}</span> : null}
             </strong>
             <p className="small">
               {data.dataAsOf
-                ? (snapshotFresh
-                  ? t('Modal (most common) mandi rate per quintal (100 kg) from CEDA Agmarknet.')
-                  : t('Feed snapshot from CEDA Agmarknet{age}. Newer daily rates are not in the feed yet, so these are the latest available. Modal rate per quintal (100 kg).', {
-                    age: ageText ? `, ${ageText}` : '',
-                  }))
+                ? (isDated
+                  ? t('Modal (most common) mandi rate per quintal (100 kg) for {date}, from data.gov.in.', {
+                    date: formatFeedDate(selectedDate || data.dataAsOf),
+                  })
+                  : snapshotFresh
+                    ? t('Modal (most common) mandi rate per quintal (100 kg) from data.gov.in.')
+                    : t('Feed snapshot from data.gov.in{age}. Newer daily rates are not in the feed yet, so these are the latest available. Modal rate per quintal (100 kg).', {
+                      age: ageText ? `, ${ageText}` : '',
+                    }))
                 : refreshing
-                  ? t('Rates from CEDA Agmarknet are loading. This board updates on its own as each anaaj arrives.')
-                  : t('Choose another state from the picker or try again shortly.')}
+                  ? (isDated
+                    ? t('Rates for {date} from data.gov.in are loading. This board updates on its own as each anaaj arrives.', {
+                      date: formatFeedDate(selectedDate),
+                    })
+                    : t('Rates from data.gov.in are loading. This board updates on its own as each anaaj arrives.'))
+                  : (isDated
+                    ? t('This day has no reported trade in the data.gov.in feed. Try another date or choose another state.')
+                    : t('Choose another state from the picker or try again shortly.'))}
             </p>
           </div>
         </div>
@@ -632,6 +848,7 @@ function MandiBoard({
                   onSet={(value) => onSet(item, value)}
                   onStep={(delta) => onStep(item, delta)}
                   refreshing={refreshing}
+                  selectedDate={selectedDate}
                 />
               ))}
             </ul>
@@ -726,6 +943,8 @@ export function MandiPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const [basket, setBasket] = useState(loadBasket);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [selectedDate, setSelectedDate] = useState(null);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [announcement, setAnnouncement] = useState('');
   const [checkingSetup, setCheckingSetup] = useState(false);
   const [setupError, setSetupError] = useState('');
@@ -733,6 +952,7 @@ export function MandiPage() {
 
   const sheetRef = useRef(null);
   const barRef = useRef(null);
+  const dateTriggerRef = useRef(null);
 
   useEffect(() => {
     if (!mandiEnabled) {
@@ -752,14 +972,15 @@ export function MandiPage() {
 
     async function loadOverview() {
       try {
-        const response = await apiRequest(`/mandi/overview?state=${stateId}`, { signal: controller.signal });
+        const dateQuery = selectedDate ? `&date=${encodeURIComponent(selectedDate)}` : '';
+        const response = await apiRequest(`/mandi/overview?state=${stateId}${dateQuery}`, { signal: controller.signal });
         if (!active) return;
         hasLoaded = true;
         pollFailures = 0;
         setData(response);
         setPhase('ready');
-        // A slow CEDA refresh keeps running on the server; poll so rates and
-        // arrival figures fill in progressively without blocking the page.
+        // A slow data.gov.in refresh keeps running on the server; poll so rates
+        // fill in progressively without blocking the page.
         if (response?.refreshing) {
           pollTimer = window.setTimeout(loadOverview, 3000);
         }
@@ -782,11 +1003,24 @@ export function MandiPage() {
       controller.abort();
       if (pollTimer) window.clearTimeout(pollTimer);
     };
-  }, [mandiEnabled, stateId, reloadKey]);
+  }, [mandiEnabled, stateId, selectedDate, reloadKey]);
 
   useEffect(() => {
     setSheetOpen(false);
+    setCalendarOpen(false);
   }, [stateId]);
+
+  const closeCalendar = useCallback((restoreFocus = false) => {
+    setCalendarOpen(false);
+    if (restoreFocus) window.requestAnimationFrame(() => dateTriggerRef.current?.focus());
+  }, []);
+
+  const selectDate = useCallback((nextDate) => {
+    if (nextDate !== null && !parseIsoDateParts(nextDate)) return;
+    setSelectedDate(nextDate);
+    setCalendarOpen(false);
+    window.requestAnimationFrame(() => dateTriggerRef.current?.focus());
+  }, []);
 
   const closeSheet = useCallback(() => {
     setSheetOpen(false);
@@ -928,6 +1162,22 @@ export function MandiPage() {
     setStateId(nextId);
   }
 
+  const feedAnchorDate = parseIsoDateParts(data?.feedAnchorDate) ? data.feedAnchorDate : null;
+  const availableDates = useMemo(() => (
+    Array.isArray(data?.availableDates)
+      ? data.availableDates.filter((date) => parseIsoDateParts(date))
+      : []
+  ), [data]);
+  const latestFeedDate = feedAnchorDate
+    || availableDates[availableDates.length - 1]
+    || (data?.selectedDate ? null : data?.dataAsOf)
+    || null;
+  const calendarMinDate = availableDates[0] || latestFeedDate || todayIsoDate();
+  const calendarMaxDate = latestFeedDate || todayIsoDate();
+  const resettableDateError = Boolean(
+    selectedDate && ['MANDI_DATE_NOT_ARCHIVED', 'MANDI_DATE_AFTER_FEED'].includes(error?.code),
+  );
+
   async function handleCheckSetup() {
     if (checkingSetup) return;
     setCheckingSetup(true);
@@ -950,7 +1200,7 @@ export function MandiPage() {
           <span className="eyebrow">{t('Mandi Bhav · Anaaj price board')}</span>
           <h1 className="page-title">{t('Mandi Bhav')}</h1>
           <p className="lede">
-            {t('Latest available wholesale mandi rates for 18 major anaaj — cereals, pulses and oilseeds — in rupees per quintal. Add what you plan to sell to the basket to estimate what your produce could fetch.')}
+            {t("Wholesale mandi rates for 25 anaaj — cereals, pulses and oilseeds — in rupees per quintal from data.gov.in. Pick a state and a day from the calendar to see that date's rates, and add what you plan to sell to the basket to estimate what your produce could fetch.")}
           </p>
         </div>
         {mandiEnabled ? (
@@ -977,6 +1227,40 @@ export function MandiPage() {
                 {phase === 'loading' ? <span className="spinner mandi-picker__spinner" aria-hidden="true" /> : null}
               </div>
             </div>
+            <div className="mandi-picker mandi-date">
+              <span id="mandi-date-label" className="mandi-picker__label">
+                {t('Mandi date')}
+              </span>
+              <button
+                type="button"
+                className={`mandi-date__trigger${calendarOpen ? ' is-open' : ''}`}
+                aria-haspopup="dialog"
+                aria-expanded={calendarOpen}
+                aria-controls={calendarOpen ? 'mandi-calendar' : undefined}
+                aria-labelledby="mandi-date-label mandi-date-value"
+                onClick={() => setCalendarOpen((open) => !open)}
+                ref={dateTriggerRef}
+              >
+                <CalendarDays size={16} aria-hidden="true" />
+                <span id="mandi-date-value" className="mandi-date__value">
+                  {selectedDate ? formatFeedDate(selectedDate) : t('Latest available')}
+                </span>
+                <ChevronDown size={15} aria-hidden="true" className="mandi-date__chevron" />
+              </button>
+              {calendarOpen ? (
+                <MandiCalendar
+                  id="mandi-calendar"
+                  selectedDate={selectedDate}
+                  latestDate={latestFeedDate}
+                  availableDates={availableDates}
+                  maxDate={calendarMaxDate}
+                  minDate={calendarMinDate}
+                  onSelect={selectDate}
+                  onClose={closeCalendar}
+                  triggerRef={dateTriggerRef}
+                />
+              ) : null}
+            </div>
           </div>
         ) : null}
       </header>
@@ -997,16 +1281,31 @@ export function MandiPage() {
             <span className="grow">
               {localize(error?.message || 'Mandi rates could not be loaded right now.')}
             </span>
-            <button
-              type="button"
-              className="btn btn--secondary btn--sm"
-              onClick={() => setReloadKey((key) => key + 1)}
-            >
-              {t('Try again')}
-            </button>
+            {resettableDateError ? (
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                onClick={() => {
+                  setError(null);
+                  setPhase('loading');
+                  setSelectedDate(null);
+                  setReloadKey((key) => key + 1);
+                }}
+              >
+                {t('Show latest available')}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                onClick={() => setReloadKey((key) => key + 1)}
+              >
+                {t('Try again')}
+              </button>
+            )}
           </div>
           <p className="small muted mandi-error__hint">
-            {t("Prices are cached on the server and shared across users, so trying again shortly uses little of the feed's hourly quota. The state picker above stays available for other states that may already be saved.")}
+            {t('Prices are cached on the server and shared across users. You can also pick another state or date above — the latest day and saved days load straight from the cache.')}
           </p>
         </div>
       ) : data ? (

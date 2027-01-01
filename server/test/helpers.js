@@ -199,6 +199,7 @@ export async function createHarness({
     GOOGLE_CLIENT_ID: '',
     GOOGLE_WEATHER_API_KEY: '',
     GOOGLE_WETHER_API: '',
+    DATA_GOV_API_KEY: '',
     CEDA_API_KEY: '',
     MANDI_CACHE_NAMESPACE: 'test',
     SOIL_CACHE_DIR: path.join(tmpDir, 'cache'),

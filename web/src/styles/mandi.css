@@ -75,6 +75,256 @@
   color: var(--green);
 }
 
+/* ------------------------------- Date calendar ----------------------------- */
+
+.mandi-date {
+  position: relative;
+}
+
+.mandi-date__trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 2px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-strong);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(34, 30, 24, 0.04);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.mandi-date__trigger > svg {
+  flex: none;
+  color: var(--moss);
+}
+
+.mandi-date__trigger:hover {
+  border-color: var(--line-strong);
+  background: #fbf8f1;
+}
+
+.mandi-date__trigger:focus-visible,
+.mandi-date__trigger.is-open {
+  outline: none;
+  border-color: var(--green);
+  box-shadow: var(--focus-ring);
+}
+
+.mandi-date__trigger.is-open .mandi-date__chevron {
+  transform: rotate(180deg);
+}
+
+.mandi-date__value {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mandi-date__chevron {
+  flex: none;
+  color: var(--muted);
+  transition: transform 150ms ease;
+}
+
+.mandi-cal {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  width: 304px;
+  padding: 14px 14px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface-strong);
+  box-shadow: var(--shadow-pop);
+  animation: mandi-cal-in 140ms ease;
+}
+
+@keyframes mandi-cal-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.mandi-cal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.mandi-cal__nav {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+}
+
+.mandi-cal__nav:hover:not(:disabled) {
+  background: var(--bg-tint);
+  color: var(--ink);
+}
+
+.mandi-cal__nav:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.mandi-cal__nav:focus-visible,
+.mandi-cal__day:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.mandi-cal__month {
+  flex: 1 1 auto;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  text-align: center;
+}
+
+.mandi-cal__grid {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.mandi-cal__grid th {
+  padding: 4px 0 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  text-align: center;
+}
+
+.mandi-cal__grid td {
+  padding: 1px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.mandi-cal__day {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  min-height: 38px;
+  padding: 4px 2px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.mandi-cal__day:hover:not(:disabled) {
+  background: var(--bg-tint);
+  border-color: var(--line);
+}
+
+.mandi-cal__day.is-latest:not(.is-selected) {
+  border-color: var(--line-strong);
+  background: var(--green-tint);
+  color: var(--green-deep);
+  font-weight: 700;
+}
+
+.mandi-cal__day.is-selected {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 4px 12px -6px rgba(23, 48, 31, 0.65);
+}
+
+.mandi-cal__day.is-selected:hover:not(:disabled) {
+  background: var(--green-deep);
+  border-color: var(--green-deep);
+}
+
+.mandi-cal__day:disabled {
+  color: #b7ac99;
+  cursor: not-allowed;
+}
+
+.mandi-cal__day:disabled .mandi-cal__dot {
+  background: #c9bfae;
+}
+
+.mandi-cal__num {
+  line-height: 1;
+}
+
+.mandi-cal__dot {
+  flex: none;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.mandi-cal__day.is-selected .mandi-cal__dot {
+  background: #e9b583;
+}
+
+.mandi-cal__foot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.mandi-cal__note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  line-height: 1.4;
+}
+
+.mandi-cal__hint {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.mandi-cal__reset {
+  width: 100%;
+  justify-content: center;
+}
+
 /* --------------------------------- Banners --------------------------------- */
 
 .mandi-banners {
@@ -1328,6 +1578,16 @@
   .mandi-picker__select {
     flex: 1 1 auto;
     min-width: 0;
+  }
+
+  .mandi-date__trigger {
+    width: 100%;
+  }
+
+  .mandi-cal {
+    right: auto;
+    left: 0;
+    width: 100%;
   }
 
   .mandi-toolbar {

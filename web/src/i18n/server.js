@@ -56,16 +56,64 @@ const PATTERNS = [
     hi: ([, label]) => `मान्य ${label} चुनें।`,
   },
   {
-    test: /^Fetching the latest mandi rates for (.+) from CEDA Agmarknet\. Cards fill in as each anaaj arrives\.$/,
-    hi: ([, state]) => `${stateHi(state)} के लिए CEDA Agmarknet से ताज़ा मंडी भाव लाए जा रहे हैं। हर अनाज आते ही कार्ड भरते जाएंगे।`,
+    test: /^Fetching the latest mandi rates for (.+) from data\.gov\.in\. Cards fill in as each anaaj arrives\.$/,
+    hi: ([, state]) => `${stateHi(state)} के लिए data.gov.in से ताज़ा मंडी भाव लाए जा रहे हैं। हर अनाज आते ही कार्ड भरते जाएंगे।`,
   },
   {
-    test: /^CEDA Agmarknet's hourly quota is used up, so some anaaj could not be refreshed yet\. Saved prices are shown where available; refresh again (.+)\.$/,
-    hi: ([, when]) => `CEDA Agmarknet का घंटेवार कोटा खत्म हो गया है, इसलिए कुछ अनाज अभी ताज़ा नहीं हो सके। जहां उपलब्ध है वहां सेव भाव दिख रहे हैं; ${waitHi(when)} फिर रिफ्रेश करें।`,
+    test: /^Fetching mandi rates for (.+) on (\d{4}-\d{2}-\d{2}) from data\.gov\.in\. Cards fill in as each anaaj arrives\.$/,
+    hi: ([, state, date]) => `${stateHi(state)} के लिए ${date} के मंडी भाव data.gov.in से लाए जा रहे हैं। हर अनाज आते ही कार्ड भरते जाएंगे।`,
   },
   {
-    test: /^Showing the last saved prices for this state\. The live feed refreshes after its hourly quota resets(?: \((.+)\))?\.$/,
-    hi: ([, wait]) => `इस राज्य के लिए आख़िरी सेव भाव दिख रहे हैं। घंटेवार कोटा रीसेट होने के बाद लाइव फ़ीड रिफ्रेश होगी${wait ? ` (${waitHi(wait)})` : ''}।`,
+    test: /^Showing the last saved prices for this state while fresh rates load from data\.gov\.in\.$/,
+    hi: () => 'इस राज्य के आख़िरी सेव भाव दिख रहे हैं और data.gov.in से ताज़ा भाव लोड हो रहे हैं।',
+  },
+  {
+    test: /^Showing the last saved prices for (\d{4}-\d{2}-\d{2}) while fresh rates load from data\.gov\.in\.$/,
+    hi: ([, date]) => `${date} के आख़िरी सेव भाव दिख रहे हैं और data.gov.in से ताज़ा भाव लोड हो रहे हैं।`,
+  },
+  {
+    test: /^Showing the last saved prices for this state\. data\.gov\.in rejected the server API key, so live rates cannot refresh until DATA_GOV_API_KEY is updated\.$/,
+    hi: () => 'इस राज्य के लिए आख़िरी सेव भाव दिख रहे हैं। data.gov.in ने सर्वर की API कुंजी अस्वीकार कर दी, इसलिए DATA_GOV_API_KEY अपडेट होने तक लाइव भाव रिफ्रेश नहीं हो सकते।',
+  },
+  {
+    test: /^Showing the last saved prices for (\d{4}-\d{2}-\d{2})\. data\.gov\.in rejected the server API key, so live rates cannot refresh until DATA_GOV_API_KEY is updated\.$/,
+    hi: ([, date]) => `${date} के लिए आख़िरी सेव भाव दिख रहे हैं। data.gov.in ने सर्वर की API कुंजी अस्वीकार कर दी, इसलिए DATA_GOV_API_KEY अपडेट होने तक लाइव भाव रिफ्रेश नहीं हो सकते।`,
+  },
+  {
+    test: /^The data\.gov\.in mandi price feed is busy right now\. Showing the last saved prices for this state; refresh again (.+)\.$/,
+    hi: ([, when]) => `data.gov.in की मंडी भाव फ़ीड अभी व्यस्त है। इस राज्य के आख़िरी सेव भाव दिख रहे हैं; ${waitHi(when)} फिर रिफ्रेश करें।`,
+  },
+  {
+    test: /^The data\.gov\.in mandi price feed is busy right now\. Showing the last saved prices for (\d{4}-\d{2}-\d{2}); refresh again (.+)\.$/,
+    hi: ([, date, when]) => `data.gov.in की मंडी भाव फ़ीड अभी व्यस्त है। ${date} के आख़िरी सेव भाव दिख रहे हैं; ${waitHi(when)} फिर रिफ्रेश करें।`,
+  },
+  {
+    test: /^Showing the last saved prices for this state\. The live data\.gov\.in feed could not be reached just now; saved rates remain available\.$/,
+    hi: () => 'इस राज्य के लिए आख़िरी सेव भाव दिख रहे हैं। अभी लाइव data.gov.in फ़ीड तक नहीं पहुंच सके; सेव भाव उपलब्ध हैं।',
+  },
+  {
+    test: /^Showing the last saved prices for (\d{4}-\d{2}-\d{2})\. The live data\.gov\.in feed could not be reached just now; saved rates remain available\.$/,
+    hi: ([, date]) => `${date} के लिए आख़िरी सेव भाव दिख रहे हैं। अभी लाइव data.gov.in फ़ीड तक नहीं पहुंच सके; सेव भाव उपलब्ध हैं।`,
+  },
+  {
+    test: /^The data\.gov\.in mandi price feed is busy right now\. Please try again in about (\d+) minutes?\.$/,
+    hi: ([, minutes]) => `data.gov.in की मंडी भाव फ़ीड अभी व्यस्त है। कृपया लगभग ${minutes} मिनट में फिर कोशिश करें।`,
+  },
+  {
+    test: /^The data\.gov\.in mandi price feed is busy right now\.$/,
+    hi: () => 'data.gov.in की मंडी भाव फ़ीड अभी व्यस्त है।',
+  },
+  {
+    test: /^Mandi rates for (\d{4}-\d{2}-\d{2}) were not saved\. data\.gov\.in publishes only the current day's prices, so pick the latest available day or a day already saved on this board\.$/,
+    hi: ([, date]) => `${date} के मंडी भाव सेव नहीं किए गए थे। data.gov.in केवल आज के दिन के भाव प्रकाशित करता है, इसलिए नवीनतम उपलब्ध दिन या इस बोर्ड पर पहले से सेव कोई दिन चुनें।`,
+  },
+  {
+    test: /^Mandi rates are only available up to (\d{4}-\d{2}-\d{2})\. Choose that date or an earlier day\.$/,
+    hi: ([, date]) => `मंडी भाव केवल ${date} तक उपलब्ध हैं। वही या उससे पहले की तारीख चुनें।`,
+  },
+  {
+    test: /^Choose a date on or before (\d{4}-\d{2}-\d{2})\.$/,
+    hi: ([, date]) => `${date} या उससे पहले की तारीख चुनें।`,
   },
 ];
 
@@ -115,7 +163,7 @@ function stateHi(name) {
   return STATE_HI[name] || name;
 }
 
-// Server quota text: "in about 40 minutes" or "a little later".
+// Server retry text: "in about 40 minutes" or "a little later".
 function waitHi(text) {
   const raw = String(text || '').trim();
   if (raw === 'a little later') return 'थोड़ी देर बाद';
@@ -151,6 +199,8 @@ const FIELD_LABELS = {
   'irrigation type': 'सिंचाई का प्रकार',
   'previous crop': 'पिछली फसल',
   region: 'क्षेत्र',
+  date: 'तारीख',
+  'Indian state or union territory': 'भारतीय राज्य या केंद्र शासित प्रदेश',
 };
 
 export function localizeServerMessage(message) {

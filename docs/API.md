@@ -54,7 +54,7 @@ Quick index:
 | GET | `/api/weather/search?q=` | session | Town/city search for the farm location (India first, max 8) |
 | PUT | `/api/weather/location` | session + CSRF | Validate and save the farm location in `farm_context.weatherLocation` |
 | POST | `/api/weather/explanation` | session + CSRF | Weather field note (AI with deterministic rules fallback, not stored) |
-| GET | `/api/mandi/overview?state=` | session | Mandi Bhav anaaj price board from the cached CEDA Agmarknet feed (state 0–36, default 0 = All India) |
+| GET | `/api/mandi/overview?state=&date=` | session | Mandi Bhav anaaj price board from the cached data.gov.in daily feed (state 0-36, default 0 = All India; optional `date=YYYY-MM-DD` for a saved snapshot day or the latest feed day) |
 
 ---
 
@@ -93,7 +93,7 @@ Readiness probe. `Cache-Control: no-store`. Checks the database and the Python M
 }
 ```
 
-The AI provider id is intentionally not exposed on this public endpoint; provider/model names appear only on generated explanations. Providers are tried in order `LLM_API_KEY` → `GROQ_API_KEY` → `GEMINI_API_KEY` (alias `Gemini_API_Key`) → `SARVAM_API_KEY` → deterministic rules, with automatic failover. `weatherEnabled` is `true` when a Google Weather API key (`GOOGLE_WEATHER_API_KEY`, or legacy alias `GOOGLE_WETHER_API`) is configured on the server. `mandiEnabled` is `true` when `CEDA_API_KEY` is configured on the server; the key and upstream URLs are never returned.
+The AI provider id is intentionally not exposed on this public endpoint; provider/model names appear only on generated explanations. Providers are tried in order `LLM_API_KEY` → `GROQ_API_KEY` → `GEMINI_API_KEY` (alias `Gemini_API_Key`) → `SARVAM_API_KEY` → deterministic rules, with automatic failover. `weatherEnabled` is `true` when a Google Weather API key (`GOOGLE_WEATHER_API_KEY`, or legacy alias `GOOGLE_WETHER_API`) is configured on the server. `mandiEnabled` is `true` when `DATA_GOV_API_KEY` (or the legacy fallback `CEDA_API_KEY`) is configured on the server; the key and upstream URLs are never returned.
 
 ### GET `/api/auth/session`
 
@@ -120,7 +120,7 @@ The AI provider id is intentionally not exposed on this public endpoint; provide
 }
 ```
 
-`user` is `null` when signed out. `googleClientId` is `null` unless `GOOGLE_CLIENT_ID` is configured. `config.weatherEnabled` is `false` when no Google Weather API key is set, which makes the SPA show the Weather setup notice instead of a dashboard. `config.mandiEnabled` is `false` when no `CEDA_API_KEY` is set, which hides the Mandi Bhav nav/card and makes `/mandi` show setup steps.
+`user` is `null` when signed out. `googleClientId` is `null` unless `GOOGLE_CLIENT_ID` is configured. `config.weatherEnabled` is `false` when no Google Weather API key is set, which makes the SPA show the Weather setup notice instead of a dashboard. `config.mandiEnabled` is `false` when no `DATA_GOV_API_KEY` (and no legacy `CEDA_API_KEY`) is set, which hides the Mandi Bhav nav/card and makes `/mandi` show setup steps.
 
 ---
 
@@ -795,9 +795,9 @@ Weather responses also carry Hindi advisory text alongside English: each `adviso
 
 ## Mandi Bhav
 
-The Mandi Bhav routes require a signed-in session (`401 UNAUTHENTICATED` otherwise) and are rate-limited per user by the mandi limiter (60 requests / 15 min → `429 RATE_LIMITED`). Responses use `Cache-Control: no-store`. The CEDA Agmarknet key (`CEDA_API_KEY`) stays on the server; the SPA only calls `/api/mandi/overview`.
+The Mandi Bhav routes require a signed-in session (`401 UNAUTHENTICATED` otherwise), sit behind the mandi limiter (60 requests / 15 min per user → `429 RATE_LIMITED`) and the PostgreSQL daily mandi budget (`MANDI_USER_DAILY_LIMIT` default 200 per user, `MANDI_GLOBAL_DAILY_LIMIT` default 3000 across users). Responses use `Cache-Control: no-store`, set before any other handling. The data.gov.in key (`DATA_GOV_API_KEY`; legacy `CEDA_API_KEY` accepted only as a fallback) stays on the server, is sent only as the outbound `api-key` query parameter and is redacted from errors and logs; the SPA only calls `/api/mandi/overview`.
 
-Prices and arrival quantities come from CEDA Agmarknet (`https://api.ceda.ashoka.edu.in/v1/agmarknet`, `POST /prices` and `POST /quantities`), cached in PostgreSQL `mandi_price_cache` with a default 6-hour TTL (`MANDI_CACHE_TTL_MINUTES`). CEDA allows 40 requests/hour per key, shared across all users, so refreshes run as a single background job per state: missing/stale prices are fetched in 30-day windows ending at the feed's newest available date (the "anchor"), concurrency 6, and persisted item by item. A request waits only about 1.5 s for that job and otherwise returns whatever is cached with `refreshing: true`; the page polls while `refreshing` is true. Arrival quantities (7-day window, concurrency 6) are fetched only with leftover quota above a 20-call reserve and can be `null`. The catalog is a fixed 18-item anaaj basket: 8 cereals & millets (`wheat`, `paddy`, `rice`, `maize`, `jowar`, `bajra`, `ragi`, `barley`), 5 pulses (`chana`, `tur`, `urad`, `moong`, `masur`) and 5 oilseeds (`groundnut`, `mustard`, `soybean`, `til`, `sunflower`). Each item ships with a local photo under `/grains/<id>.webp` (credits in the response and on the page) and English + local names.
+Prices come from **data.gov.in** — "Current Daily Price of Various Commodities from Various Markets (Mandi)", resource `9ef84268-d588-465a-a308-a864a43d0070` (`GET {DATA_GOV_BASE_URL}?api-key=…&format=json&limit=…&offset=…`, default `https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070`), published by the Ministry of Agriculture and Farmers Welfare from Agmarknet. The feed publishes **only the current day's prices** (no historical range, no arrival quantities), so the service fetches the full feed (~9 pages of 1,000 / ~8,400 records in the live check) in one single-flight background refresh when the cache is missing or stale, aggregates it per state and All India into one daily snapshot, and stores it in PostgreSQL `mandi_price_cache` as `dgov:<ns>:meta` (TTL `MANDI_CACHE_TTL_MINUTES`, default 360 min) plus `dgov:<ns>:day:<YYYY-MM-DD>` (one snapshot per feed day, kept `max(cache TTL, MANDI_ARCHIVE_TTL_DAYS × 86400000)`; `MANDI_ARCHIVE_TTL_DAYS` default 30 days). A request waits at most ~1.5 s (`PROGRESS_WAIT_MS`) for an in-flight refresh and otherwise returns whatever is cached with `refreshing: true`; the page polls while `refreshing` is true. `availableDates` lists the fresh saved day keys that the calendar may open. A saved past day is served straight from its day row (no upstream wait); an unsaved past day returns 404 `MANDI_DATE_NOT_ARCHIVED`; a date after the feed anchor returns 400 `MANDI_DATE_AFTER_FEED`. Pagination is capped (`PAGE_LIMIT=1000`, `PAGE_CONCURRENCY=3`, `MAX_PAGES=40`, `MAX_RECORDS=40000`); HTTP 429 honours `Retry-After` (capped at 3600 s, default 5 min) and failed refreshes cool down 60 s. There is no hourly quota counter. The catalog is a fixed 25-item anaaj basket matching every anaaj-type commodity in the data.gov.in feed: 10 cereals & millets (`wheat`, `paddy`, `rice`, `maize`, `jowar`, `bajra`, `ragi`, `kodo`, `kutki`, `barley`), 9 pulses (`chana`, `tur`, `urad`, `moong`, `masur`, `matar`, `lobia`, `sem`, `guar`) and 6 oilseeds (`groundnut`, `mustard`, `soybean`, `til`, `sunflower`, `castor`). Each item ships with a local photo under `/grains/<id>.webp` (credits in the response and on the page) and English + local names; vegetables, fruits, spices and oils are excluded. `arrival` is always `null`.
 
 ### GET `/api/mandi/overview`
 
@@ -806,8 +806,9 @@ Query (strict; unknown keys are rejected):
 | Param | Required | Notes |
 |---|---|---|
 | `state` | No | Integer 0–36; default `0` (All India). `1–36` are the states/UTs listed in `server/src/services/mandiCatalog.js` and mirrored in the SPA (for example 3 = Punjab, 9 = Uttar Pradesh, 27 = Maharashtra). |
+| `date` | No | Calendar day `YYYY-MM-DD`, a real date on or after `2000-01-01`. Blank `date=` is treated as omitted. Omitted/blank returns the latest-available board (the feed anchor day). A date equal to the feed anchor day returns that day's current snapshot; a past date is served only from a fresh saved day snapshot (`dgov:<ns>:day:<date>`). An unsaved past date returns 404 `MANDI_DATE_NOT_ARCHIVED`; a date after the feed anchor returns 400 `MANDI_DATE_AFTER_FEED`. |
 
-**200 when `CEDA_API_KEY` is not configured** (setup state, not an error):
+**200 when `DATA_GOV_API_KEY` (and legacy `CEDA_API_KEY`) is not configured** (setup state, not an error):
 ```json
 { "configured": false, "items": [] }
 ```
@@ -816,15 +817,22 @@ Query (strict; unknown keys are rejected):
 ```json
 {
   "configured": true,
+  "provider": "data-gov-in",
   "state": { "id": 0, "name": "All India" },
-  "source": { "name": "CEDA Agmarknet", "priceNote": "Modal (most common) rate per quintal in rupees." },
+  "source": {
+    "name": "data.gov.in",
+    "priceNote": "Daily modal (most common) rate per quintal in rupees from the Ministry of Agriculture and Farmers Welfare (Agmarknet) on data.gov.in."
+  },
   "categories": [
     { "id": "cereals", "label": "Cereals & millets", "localLabel": "Anaaj" },
     { "id": "pulses", "label": "Pulses", "localLabel": "Dals" },
     { "id": "oilseeds", "label": "Oilseeds", "localLabel": "Telhan" }
   ],
-  "dataAsOf": "2025-10-30",
-  "fetchedAt": "2026-12-30T15:37:26.621Z",
+  "selectedDate": null,
+  "feedAnchorDate": "2027-01-01",
+  "availableDates": ["2027-01-01"],
+  "dataAsOf": "2027-01-01",
+  "fetchedAt": "2027-01-01T12:40:00.000Z",
   "stale": false,
   "partial": false,
   "refreshing": false,
@@ -832,7 +840,6 @@ Query (strict; unknown keys are rejected):
   "items": [
     {
       "id": "wheat",
-      "commodityId": 1,
       "name": "Wheat",
       "localName": "Gehun",
       "category": "cereals",
@@ -841,48 +848,54 @@ Query (strict; unknown keys are rejected):
       "credit": { "author": "zandland", "license": "CC BY-SA 3.0", "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0/", "sourceUrl": "https://commons.wikimedia.org/wiki/File:Wheatberries.jpg" },
       "status": "ok",
       "stale": false,
-      "price": { "modal": 2525.59, "min": 2200, "max": 2800, "date": "2025-10-30" },
-      "arrival": { "tonnes": 1234.5, "date": "2025-10-30" }
+      "price": { "modal": 2916.2, "min": 1950, "max": 9200, "date": "2027-01-01" },
+      "arrival": null
     }
   ]
 }
 ```
 
-Values above are illustrative; real numbers come from the live CEDA cache. `items` always contains all 18 catalog entries in catalog order, including items with no rate.
+Values above are illustrative; real numbers come from the saved data.gov.in snapshots (the example price is the All India wheat aggregate from the 2027-01-01 live check). `items` always contains all 25 catalog entries in catalog order, including items with no rate; each has `arrival: null` and no `commodityId`. Prices aggregate the latest `arrival_date` rows per state (or All India) and catalog item: `modal` is the rounded average of modal prices across mandis, `min` the lowest min, `max` the highest max; whole-grain forms are preferred over split/dal forms when both appear. For a saved past day (`?state=3&date=2026-12-31`), `selectedDate` is `"2026-12-31"`, every priced item has `price.date === "2026-12-31"` (the day's newest `arrival_date`), `dataAsOf` is `"2026-12-31"` or `null` when the saved day had no matching trade (all items `status: "empty"`), and `fetchedAt` is that day snapshot's write time. `availableDates` is the sorted list of fresh saved day keys.
 
 | Field | Shape / meaning |
 |---|---|
 | `configured` | `true` for a live overview |
+| `provider` | `"data-gov-in"` |
 | `state` | `{ id, name }` for the requested state id |
-| `source` | `{ name: "CEDA Agmarknet", priceNote }` |
+| `source` | `{ name: "data.gov.in", priceNote }` |
 | `categories` | The three category descriptors (`cereals`, `pulses`, `oilseeds`) |
-| `dataAsOf` | Newest price date (`YYYY-MM-DD`) across the state's items with a price, or `null` when none has a rate yet. This is the date of the latest available CEDA rows, not today's date |
-| `fetchedAt` | ISO timestamp of the newest cache write for this state, or `null` |
-| `stale` | `true` when at least one item with a rate is being served past its cache TTL |
-| `partial` | `true` when at least one catalog item has `status: "unavailable"` (not yet fetched or refresh failed) |
-| `refreshing` | `true` while a background refresh for this state is in flight; the UI polls about every 3 s |
-| `notice` | `null` or a plain-language server notice about quota wait, stale prices, key rejection, ongoing fill-in or partial failures (see the service notices in `server/src/services/mandi.js`) |
-| `items[].status` | `ok` (has price), `empty` (feed returned no trade rows for this item/state) or `unavailable` (not cached yet or refresh failed) |
-| `items[].stale` | `true` when this item's cached row is past TTL |
+| `selectedDate` | `null` on the latest-available board, or `YYYY-MM-DD` for a dated request |
+| `feedAnchorDate` | Feed anchor date (`YYYY-MM-DD`) — the newest `arrival_date` in the saved feed metadata (or newest available saved day when meta is missing), else `null` |
+| `availableDates` | Sorted `YYYY-MM-DD` list of fresh saved day snapshots (the latest feed day and days saved earlier); the calendar only enables these plus `feedAnchorDate` |
+| `dataAsOf` | Newest price date (`YYYY-MM-DD`) across the state's items with a price, or `null` when none has a rate yet. This is the date of the latest available data.gov.in rows, not today's date |
+| `fetchedAt` | ISO timestamp of the cache write for the displayed snapshot (day row for dated/current-day boards, meta otherwise), or `null` |
+| `stale` | `true` when the displayed snapshot or feed metadata is not fresh / a refresh failed / a refresh is still running |
+| `partial` | `true` when at least one catalog item has `status: "unavailable"` (not cached yet or refresh failed) |
+| `refreshing` | `true` while a background refresh is in flight (or a loading board is returned); the UI polls about every 3 s |
+| `notice` | `null` or a plain-language server notice about ongoing load, saved prices while refreshing, busy feed with retry minutes, key rejection or feed outage (see `server/src/services/mandi.js`) |
+| `items[].status` | `ok` (has price), `empty` (snapshot has no trade rows for this item/state) or `unavailable` (not cached yet) |
+| `items[].stale` | `true` when the displayed snapshot is stale |
 | `items[].price` | `ok` only: `{ modal, min, max, date }` in ₹ per quintal (100 kg); `null` otherwise |
-| `items[].arrival` | `{ tonnes, date }` when arrival quantity is known for an `ok` item, else `null` |
+| `items[].arrival` | Always `null` (data.gov.in publishes no arrival quantities) |
 | `items[].image`, `imageAlt`, `credit` | Local static photo path, alt text and attribution metadata |
 
 All Mandi API values, including item/state names and `notice` text, are English/canonical. The SPA translates catalogue labels, local names, states, photo alt text, static notices and known server notices (`web/src/i18n/hi/mandi.js`, `web/src/i18n/server.js`) when the app language is Hindi; the API itself has no language parameter.
 
-When nothing at all is cached for the state and a refresh is in flight, the route returns 200 with `dataAsOf: null`, `fetchedAt: null`, `partial: true`, `refreshing: true`, a "Fetching the latest mandi rates…" notice and all items `unavailable`; the SPA shows skeletons and polls. When nothing is cached and no refresh can run it returns a 503 below. Refreshing never bypasses the quota guard.
+When nothing at all is cached for the state (or day) and a refresh is in flight, the route returns 200 with `dataAsOf: null`, `fetchedAt: null`, `partial: true`, `refreshing: true`, an "Fetching the latest mandi rates for {state} from data.gov.in. Cards fill in as each anaaj arrives." (or dated "Fetching mandi rates for {state} on {date} from data.gov.in. Cards fill in as each anaaj arrives.") notice and all items `unavailable`; the SPA shows skeletons and polls. When nothing is cached and no refresh can run it returns a 503 below. Refreshing never bypasses the cache or validation.
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `VALIDATION_ERROR` | `state` is not an integer 0–36, or an unknown query key is present (`fields` explains) |
+| 400 | `VALIDATION_ERROR` | `state` is not an integer 0–36, `date` is not a real `YYYY-MM-DD` date on or after `2000-01-01`, or an unknown/duplicate query key is present (`fields` explains; date errors use `fields.date = "Choose a valid date."`) |
+| 400 | `MANDI_DATE_AFTER_FEED` | `date` is newer than the feed anchor. Message: `Mandi rates are only available up to YYYY-MM-DD. Choose that date or an earlier day.`; `fields.date = "Choose a date on or before YYYY-MM-DD."` (exposed). No upstream call is made |
 | 401 | `UNAUTHENTICATED` | No session |
-| 429 | `RATE_LIMITED` | Mandi limiter (60 / 15 min per user) |
-| 503 | `MANDI_BUSY` | CEDA's 40-call hourly quota is used up and nothing is cached for this state. Curated message with wait time, e.g. `The Mandi Bhav price feed allows only 40 refreshes an hour and that quota is used up. Please try again in about 10 minutes.` (exposed) |
-| 503 | `MANDI_KEY_INVALID` | CEDA rejected the server key (401/403) and nothing is cached for this state (exposed; names `CEDA_API_KEY`, never its value) |
-| 503 | `MANDI_UNAVAILABLE` | CEDA timed out, was unreachable, returned an error/unexpected payload, or no data could be fetched, with nothing cached (exposed: `Mandi prices are not available right now. Please try again shortly.`) |
+| 404 | `MANDI_DATE_NOT_ARCHIVED` | `date` is earlier than the feed anchor and no fresh saved day snapshot exists for it. Exposed message: `Mandi rates for YYYY-MM-DD were not saved. data.gov.in publishes only the current day's prices, so pick the latest available day or a day already saved on this board.` |
+| 429 | `RATE_LIMITED` | Mandi limiter (60 / 15 min per user) or the daily mandi budget (`MANDI_USER_DAILY_LIMIT` default 200 / `MANDI_GLOBAL_DAILY_LIMIT` default 3000) |
+| 503 | `MANDI_BUSY` | data.gov.in returned HTTP 429 and nothing is cached for the requested board. Curated message with wait time, e.g. `The data.gov.in mandi price feed is busy right now. Please try again in about 5 minutes.` (exposed) |
+| 503 | `MANDI_KEY_INVALID` | data.gov.in rejected the server key (401/403, or a 400 auth/key rejection) and nothing is cached (exposed: `The data.gov.in API key was rejected. Check DATA_GOV_API_KEY on the server.`; names the env variable, never its value) |
+| 503 | `MANDI_UNAVAILABLE` | data.gov.in timed out, was unreachable, returned an error/unexpected payload, an empty feed, or a dataset above the pagination/record caps, with nothing cached (exposed: `Mandi prices are not available right now. Please try again shortly.`) |
 | 503 | `MANDI_NOT_CONFIGURED` | Service-level unconfigured error (the route normally answers 200 `{ configured: false, items: [] }` before this can occur) |
 
-If cached rows exist for the state, upstream problems do not produce a 503: the route returns 200 with `stale`/`partial` flags and a notice instead. The sale basket has no API — it lives only in the browser (`localStorage` key `cropveda.mandiBasket.v1`, item ids and quintal quantities only) and line/estimated values are computed client-side from the modal rates in this response. No order, payment or trader contact exists.
+If cached data exists for the state (or day), upstream problems do not produce a 503: the route returns 200 with `stale`/`partial` flags and a notice instead, e.g. `Showing the last saved prices for this state while fresh rates load from data.gov.in.`, `The data.gov.in mandi price feed is busy right now. Showing the last saved prices for 2027-01-01; refresh again in about 5 minutes.` or `Showing the last saved prices for this state. The live data.gov.in feed could not be reached just now; saved rates remain available.` The sale basket has no API — it lives only in the browser (`localStorage` key `cropveda.mandiBasket.v1`, item ids and quintal quantities only) and line/estimated values are computed client-side from the modal rates in this response. No order, payment or trader contact exists.
 
 ---
 
@@ -898,7 +911,7 @@ If cached rows exist for the state, upstream problems do not produce a 503: the 
 | `/fertilizer` | Fertilizer Recommendation & Deficiency Check; needs an analysis with a crop result |
 | `/plant-disease` | Plant Disease Detection: camera/upload leaf scan, latest scan actions and recent scans; `?s=<id>` opens a saved scan |
 | `/weather` | Farm weather dashboard, advisories, history and field note; shows setup/location steps when unconfigured or no location saved |
-| `/mandi` | Mandi Bhav: 18-item anaaj price board with local photos, state filter, category tabs/search, data-as-of snapshot banner and the estimate-only sale basket; shows setup steps when `CEDA_API_KEY` is missing |
+| `/mandi` | Mandi Bhav: 25-item anaaj price board with local photos, state filter, saved-days date calendar (latest feed day + saved days only), category tabs/search, data-as-of snapshot banner and the estimate-only sale basket; shows setup steps when `DATA_GOV_API_KEY` is missing |
 | `/history` | Paginated own analyses, reopen/delete |
 | `/settings` | Farmer profile, voice/report language and app display language (EN/हिं) |
 | `/api/*` unknown | 404 JSON error, never the SPA |

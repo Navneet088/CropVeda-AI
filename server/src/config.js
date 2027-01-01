@@ -137,6 +137,11 @@ export function loadConfig(env = process.env) {
   const weatherApiKey = canonicalWeatherKey || aliasWeatherKey;
   // GEMINI_API_KEY is canonical; Gemini_API_Key is a tolerated alias for the mixed-case key already used in some local .env files.
   const geminiApiKey = (env.GEMINI_API_KEY || env.Gemini_API_Key || '').trim();
+  // DATA_GOV_API_KEY is canonical for Mandi Bhav; CEDA_API_KEY is a tolerated
+  // fallback for older deployments that stored the data.gov.in key under it.
+  const dataGovApiKey = (env.DATA_GOV_API_KEY || '').trim();
+  const legacyMandiKey = (env.CEDA_API_KEY || '').trim();
+  const mandiApiKey = dataGovApiKey || legacyMandiKey;
 
   return {
     rootDir: ROOT_DIR,
@@ -202,10 +207,14 @@ export function loadConfig(env = process.env) {
       geocodeUrl: 'https://geocoding-api.open-meteo.com/v1/search',
     },
     mandi: {
-      apiKey: (env.CEDA_API_KEY || '').trim(),
-      baseUrl: (env.CEDA_BASE_URL || 'https://api.ceda.ashoka.edu.in/v1/agmarknet').replace(/\/+$/, ''),
-      timeoutMs: intFromEnv(env, 'CEDA_TIMEOUT_MS', 90000, { min: 2000, max: 150000 }),
+      apiKey: mandiApiKey,
+      legacyKeyAlias: !dataGovApiKey && Boolean(legacyMandiKey),
+      baseUrl: (env.DATA_GOV_BASE_URL || 'https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070').replace(/\/+$/, ''),
+      timeoutMs: intFromEnv(env, 'DATA_GOV_TIMEOUT_MS', 30000, { min: 2000, max: 180000 }),
       cacheTtlMinutes: intFromEnv(env, 'MANDI_CACHE_TTL_MINUTES', 360, { min: 5, max: 10080 }),
+      // Daily snapshots are kept this long so the calendar can serve past days
+      // that were saved while the board was running (data.gov.in has no history).
+      archiveTtlDays: intFromEnv(env, 'MANDI_ARCHIVE_TTL_DAYS', 30, { min: 1, max: 366 }),
       // Cache key namespace; tests point this at a scratch namespace so they
       // never overwrite the live price cache.
       cacheNamespace: (env.MANDI_CACHE_NAMESPACE || 'v1').trim() || 'v1',

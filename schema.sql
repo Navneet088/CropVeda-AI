@@ -104,8 +104,8 @@ CREATE TABLE IF NOT EXISTS plant_disease_scans (
 CREATE INDEX IF NOT EXISTS idx_plant_disease_scans_user_created
     ON plant_disease_scans (user_id, created_at DESC);
 
--- Shared cache for CEDA Agmarknet mandi prices (one row per state + catalog item,
--- plus small metadata keys for the feed anchor and upstream quota). Prices are
+-- Shared cache for data.gov.in daily mandi prices (one metadata row plus one row
+-- per saved snapshot day; see server/src/services/mandi.js). Prices are
 -- public data, so rows are not tied to a user; only the server reads this table.
 CREATE TABLE IF NOT EXISTS mandi_price_cache (
     cache_key TEXT PRIMARY KEY,

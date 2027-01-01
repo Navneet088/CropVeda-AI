@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { SUPPORTED_LANGUAGES } from './config.js';
 import { CATEGORICAL_OPTIONS } from './services/options.js';
-import { MANDI_STATE_IDS } from './services/mandiCatalog.js';
+import { MANDI_MIN_DATE, MANDI_STATE_IDS, isValidMandiDate } from './services/mandiCatalog.js';
 
 const COMMON_PASSWORDS = new Set([
   'password1234', '1234567890', 'qwerty12345', 'letmein1234', 'welcome12345',
@@ -120,6 +120,13 @@ export const weatherLocationSchema = z.object({
   timezone: z.string().trim().max(64, 'Timezone name is too long.').optional().nullable(),
 }).strict();
 
+const mandiDateQuerySchema = z.preprocess(
+  (value) => (value === undefined || value === '' ? undefined : value),
+  z.string({ message: 'Choose a valid date.' })
+    .refine((value) => isValidMandiDate(value) && value >= MANDI_MIN_DATE, 'Choose a valid date.')
+    .optional(),
+);
+
 export const mandiOverviewQuerySchema = z.object({
   state: z.preprocess(
     (value) => {
@@ -131,6 +138,7 @@ export const mandiOverviewQuerySchema = z.object({
       .int('Choose a valid state.')
       .refine((value) => MANDI_STATE_IDS.has(value), 'Choose a valid Indian state or union territory.'),
   ),
+  date: mandiDateQuerySchema,
 }).strict();
 
 export function formatZodError(error) {

@@ -75,7 +75,7 @@ const FEATURES = [
     number: '06',
     icon: Wheat,
     title: 'Follow Mandi Bhav',
-    description: 'Browse the latest available Agmarknet rates for major anaaj and estimate a sale basket.',
+    description: 'Browse the latest available data.gov.in rates for 25 anaaj and estimate a sale basket.',
     action: 'Explore mandi prices',
     to: '/login',
     tone: 'ochre',

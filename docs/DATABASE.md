@@ -205,7 +205,7 @@ The guide (`conditionType`, `summary`, `symptoms[]`, `spread`, `management[]`) i
 
 ## Table `mandi_price_cache`
 
-Shared server-side cache for **Mandi Bhav** (CEDA Agmarknet wholesale prices and arrival quantities). It is not tied to a user: prices are public market data and the upstream quota (40 requests/hour per API key) is shared across every user of the server, so one cached value serves everyone. No API keys, secrets or personal data are stored here.
+Shared server-side snapshot cache for **Mandi Bhav** (data.gov.in daily wholesale prices). It is not tied to a user: prices are public market data and the full daily feed is shared across every user of the server, so one snapshot serves every state and user. No API keys, secrets or personal data are stored here.
 
 ```sql
 CREATE TABLE IF NOT EXISTS mandi_price_cache (
@@ -222,21 +222,20 @@ CREATE INDEX IF NOT EXISTS idx_mandi_price_cache_expires
 | Column | Notes |
 |---|---|
 | `cache_key` | Namespaced key (`MANDI_CACHE_NAMESPACE`, default `v1`), see the key patterns below |
-| `payload` | JSONB snapshot for that key (normalised price/quantity summary, anchor date, quota snapshot, or empty-state marker) |
-| `fetched_at` | When the row was last written (`NOW()`); the newest row time for a state is exposed as `fetchedAt` in the overview DTO |
-| `expires_at` | Freshness deadline. Price and quantity rows use `now + MANDI_CACHE_TTL_MINUTES` (default 360 min); quota rows expire shortly after the quota reset (or after 24 h if no reset is known); anchor/empty markers have their own short windows. Rows past `expires_at` are treated as stale but can still be served with a visible stale notice |
+| `payload` | JSONB snapshot for that key (feed metadata / day quotes summary, see shapes below) |
+| `fetched_at` | When the row was last written (`NOW()`); exposed as `fetchedAt` in the overview DTO for the displayed snapshot |
+| `expires_at` | Freshness deadline. `dgov:<ns>:meta` uses `now + MANDI_CACHE_TTL_MINUTES` (default 360 min); day snapshots `dgov:<ns>:day:<date>` use `max(cache TTL, MANDI_ARCHIVE_TTL_DAYS × 86400000)` (default 30 days). Rows past `expires_at` are treated as stale/unavailable: saved days past expiry drop out of `availableDates` and return 404 `MANDI_DATE_NOT_ARCHIVED` |
 
 **Key patterns**
 
 | Key | Payload / purpose |
 |---|---|
-| `anchor:<ns>` | `{ anchorDate, probeSummary }` — newest date the CEDA feed has price rows for, discovered once from All India (state 0) wheat and shared by every state. Avoids each state re-probing the lagging feed; checked with a 30-minute grace window |
-| `quota:<ns>` | `{ remaining, limit, resetAt, observedAt }` — last known CEDA quota snapshot from `ratelimit-*` response headers (or 0 after a 429). Persisted so a server restart does not forget a spent quota and hammer CEDA |
-| `empty:<ns>:<state>` | Short-lived marker that a state had no trade rows in the probed window, so all catalog items render calm empty cards without burning quota on repeated queries |
-| `price:<ns>:<state>:<item>` | Normalised latest Agmarknet price summary for one catalog item in one state: `{ stateId, itemId, commodityId, status: 'ok' \| 'empty', price: { modal, min, max, date } \| null, fetchedAt }` (values in ₹ per quintal, newest price date) |
-| `qty:<ns>:<state>:<item>` | Latest arrival quantity summary for one item/state: `{ stateId, itemId, commodityId, date, forDate, tonnes, ... }`, fetched only with leftover quota above a 20-call reserve for a 7-day window ending at the item's latest price date |
+| `dgov:<ns>:meta` | `{ anchorDate, records, matched, pages, updatedAt, fetchedAt }` — feed metadata from the newest refresh: `anchorDate` is the latest `arrival_date` in the feed (the feed's current day), `records`/`matched` are raw and catalog-matched row counts, `pages` is the number of pages fetched. Shared by every state; TTL `MANDI_CACHE_TTL_MINUTES` (default 360 min) |
+| `dgov:<ns>:day:<YYYY-MM-DD>` | `{ date, quotes, counts: { records, matched, fetched }, updatedAt, fetchedAt }` — one saved daily snapshot. `quotes` is `{ [stateId]: { [itemId]: { modal, min, max, date } } }` for states `0` (All India) through `36`; each state/item entry is the aggregate of the latest `arrival_date` rows in that feed (modal = rounded average of modal prices, min = lowest min, max = highest max; whole-grain forms preferred over split/dal). Kept `max(cache TTL, MANDI_ARCHIVE_TTL_DAYS × 86400000)` (default 30 days) |
 
-The table is a cache: if it is emptied, the next Mandi Bhav load refreshes from CEDA as quota allows (the quota counter resets to its default of 40 when no row exists). The app never deletes rows on a timer, only reads by key prefix/`expires_at`; stale rows are kept so they can still be served when CEDA is rate-limited or down. `MANDI_CACHE_NAMESPACE` lets tests use a scratch namespace and never touch the live `v1` rows.
+A refresh writes the current day's `dgov:<ns>:day:<anchor>` row and `dgov:<ns>:meta` in one pass; later feed days create new day rows, so the archive of saved days grows one row per day the service runs. No migration is needed: the data.gov.in keys use the `dgov:` prefix, and old CEDA-era `price:`/`qty:`/`hprice:`/`hqty:`/`anchor:`/`quota:`/`empty:` rows are never read. Single-flight refresh state is in-process only (`refreshJob`).
+
+The table is a cache: if it is emptied, the next Mandi Bhav load refreshes the full data.gov.in feed and saves the current day again (past days that were not saved cannot be recovered). The app never deletes rows on a timer, only reads/writes by key and `expires_at`; a saved snapshot stays usable with a stale notice while the feed is busy, key-rejected or unreachable. `MANDI_CACHE_NAMESPACE` (sanitised to `[A-Za-z0-9_-]`) lets tests use a scratch namespace and never touch the live `v1` rows.
 
 ## Queries used by the app
 
@@ -287,9 +286,11 @@ All SQL lives in `server/src/routes/auth.js`, `server/src/routes/analyses.js`, `
 
 **Mandi Bhav cache** (`server/src/services/mandi.js`)
 
-- Quota snapshot read: `SELECT payload FROM mandi_price_cache WHERE cache_key = $1` (`quota:<ns>`).
-- State cache read: `SELECT cache_key, payload, fetched_at, expires_at FROM mandi_price_cache WHERE cache_key LIKE $1 OR cache_key LIKE $2 OR cache_key = $3 OR cache_key = $4` (price prefix, qty prefix, shared anchor key, state empty marker — all keys are built server-side from validated catalog ids and the sanitised namespace).
-- Cache/quota write (upsert): `INSERT INTO mandi_price_cache (cache_key, payload, fetched_at, expires_at) VALUES ($1, $2::jsonb, NOW(), $3) ON CONFLICT (cache_key) DO UPDATE SET payload = EXCLUDED.payload, fetched_at = NOW(), expires_at = EXCLUDED.expires_at`.
+- Metadata read: `SELECT cache_key, payload, fetched_at, expires_at FROM mandi_price_cache WHERE cache_key = $1` (`dgov:<ns>:meta`).
+- Saved-day listing: `SELECT cache_key, expires_at FROM mandi_price_cache WHERE cache_key LIKE $1 AND expires_at > NOW()` (`dgov:<ns>:day:%`; keys are filtered to valid `YYYY-MM-DD` dates and sorted ascending for `availableDates`).
+- Day snapshot read: `SELECT cache_key, payload, fetched_at, expires_at FROM mandi_price_cache WHERE cache_key = $1` (`dgov:<ns>:day:<YYYY-MM-DD>`, date validated server-side).
+- Snapshot/meta write (upsert): `INSERT INTO mandi_price_cache (cache_key, payload, fetched_at, expires_at) VALUES ($1, $2::jsonb, NOW(), $3) ON CONFLICT (cache_key) DO UPDATE SET payload = EXCLUDED.payload, fetched_at = NOW(), expires_at = EXCLUDED.expires_at`.
+- All keys are built server-side from the sanitised namespace, validated date strings and catalog ids; no user input is concatenated into SQL.
 
 ## Table `usage_counters`
 
@@ -379,7 +380,7 @@ There is no migration tool. `schema.sql` is idempotent (`CREATE TABLE IF NOT EXI
 ## Backups and moving data
 
 - Everything needed to restore v2 lives in `users` (including `farm_context` with the saved weather location), `analyses`, `weather_daily_history`, `plant_disease_scans` and `user_sessions` (ephemeral). Use `pg_dump` or Supabase backups. Live weather feeds (hourly forecast/history, advisories) are not stored; they are refetched from Google after a restore.
-- `mandi_price_cache` is disposable cache data. Restoring or copying it only saves a Mandi refresh; leaving it empty is safe (the app refetches from CEDA as quota allows). If restoring an old dump, note that a saved `quota:<ns>` row can carry an old `resetAt`, which the service automatically ignores once that time has passed.
+- `mandi_price_cache` is disposable cache data. Restoring or copying it preserves the saved daily snapshots (the date calendar can then open those days) and saves a Mandi refresh; leaving it empty is safe (the app refetches the current day's data.gov.in feed). Old CEDA-era `price:`/`qty:`/`hprice:`/`hqty:`/`anchor:`/`quota:`/`empty:` rows are ignored by the current service and can be deleted safely.
 - Runtime images and PDFs are intentionally ephemeral and are not part of backups. After restoring a database on a new machine, old analyses open with placeholders for Grad-CAM/SHAP and can still generate PDF text and voice summaries; old plant scans keep their result, bundled guide and AI crop care guide and show the "photo cleared" placeholder.
 
 ## Common errors

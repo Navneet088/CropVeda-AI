@@ -56,9 +56,9 @@ export const MANDI_CATEGORY_LABELS = {
 };
 
 export const MANDI_ITEM_IDS = [
-  'wheat', 'paddy', 'rice', 'maize', 'jowar', 'bajra', 'ragi', 'barley',
-  'chana', 'tur', 'urad', 'moong', 'masur',
-  'groundnut', 'mustard', 'soybean', 'til', 'sunflower',
+  'wheat', 'paddy', 'rice', 'maize', 'jowar', 'bajra', 'ragi', 'kodo', 'kutki', 'barley',
+  'chana', 'tur', 'urad', 'moong', 'masur', 'matar', 'lobia', 'sem', 'guar',
+  'groundnut', 'mustard', 'soybean', 'til', 'sunflower', 'castor',
 ];
 
 export const MANDI_BASKET_KEY = 'cropveda.mandiBasket.v1';
@@ -113,12 +113,6 @@ export function formatQuintals(value) {
   return num.toLocaleString(intlLocale(), { maximumFractionDigits: 0 });
 }
 
-export function formatTonnes(value) {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return '—';
-  return num.toLocaleString(intlLocale(), { maximumFractionDigits: 1 });
-}
-
 export function formatFeedDate(value) {
   if (!value) return '—';
   const date = new Date(`${value}T00:00:00`);
@@ -131,6 +125,80 @@ export function formatFeedDateShort(value) {
   const date = new Date(`${value}T00:00:00`);
   if (Number.isNaN(date.getTime())) return '—';
   return new Intl.DateTimeFormat(intlLocale(), { day: 'numeric', month: 'short' }).format(date);
+}
+
+export const MANDI_MIN_DATE = '2000-01-01';
+
+const pad2 = (value) => String(value).padStart(2, '0');
+
+export function isoFromParts(year, monthIndex, day) {
+  return `${year}-${pad2(monthIndex + 1)}-${pad2(day)}`;
+}
+
+export function parseIsoDateParts(value) {
+  if (typeof value !== 'string') return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const date = new Date(year, month, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month || date.getDate() !== day) return null;
+  return { year, month, day };
+}
+
+export function todayIsoDate(reference = new Date()) {
+  return isoFromParts(reference.getFullYear(), reference.getMonth(), reference.getDate());
+}
+
+export function monthOrdinal(year, month) {
+  return year * 12 + month;
+}
+
+export function addCalendarMonths(year, month, delta) {
+  const total = year * 12 + month + delta;
+  return { year: Math.floor(total / 12), month: ((total % 12) + 12) % 12 };
+}
+
+// Rows of seven cells (Sunday first) for one month; cells outside the month are null.
+export function buildCalendarMonth(year, month) {
+  const firstWeekday = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cells = [];
+  for (let index = 0; index < firstWeekday; index += 1) cells.push(null);
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    cells.push({ day, iso: isoFromParts(year, month, day) });
+  }
+  while (cells.length % 7 !== 0) cells.push(null);
+  const weeks = [];
+  for (let index = 0; index < cells.length; index += 7) weeks.push(cells.slice(index, index + 7));
+  return weeks;
+}
+
+export function calendarWeekdays() {
+  const locale = intlLocale();
+  const shortFormat = new Intl.DateTimeFormat(locale, { weekday: 'short' });
+  const longFormat = new Intl.DateTimeFormat(locale, { weekday: 'long' });
+  // 7 January 2024 is a Sunday, so index 0 maps to Sunday.
+  return Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(2024, 0, 7 + index);
+    return { short: shortFormat.format(date), long: longFormat.format(date) };
+  });
+}
+
+export function formatMonthYear(year, month) {
+  return new Intl.DateTimeFormat(intlLocale(), { month: 'long', year: 'numeric' }).format(new Date(year, month, 1));
+}
+
+export function formatCalendarDay(iso) {
+  const parts = parseIsoDateParts(iso);
+  if (!parts) return '—';
+  return new Intl.DateTimeFormat(intlLocale(), {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date(parts.year, parts.month, parts.day));
 }
 
 export function dataAgeDays(dateStr, reference = new Date()) {

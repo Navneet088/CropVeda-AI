@@ -88,7 +88,7 @@ export default {
   'Privacy notice': 'निजता सूचना',
   'CropVeda AI is a field advisory tool. This notice explains what the app saves, which outside services it uses and how you can export or delete your data.':
     'CropVeda AI एक खेत सलाहकार उपकरण है। यह सूचना बताती है कि ऐप क्या सहेजता है, किन बाहरी सेवाओं का उपयोग करता है और आप अपना डेटा कैसे निर्यात या हटा सकते हैं।',
-  'Last updated: 31 December 2026': 'अंतिम अपडेट: 31 दिसंबर 2026',
+  'Last updated: 1 January 2027': 'अंतिम अपडेट: 1 जनवरी 2027',
   'What we save': 'हम क्या सहेजते हैं',
   'Your account: name, email address, language preference and, if you add them, farm name and location. If you link Google, we also store your Google account ID and profile photo URL.':
     'आपका खाता: नाम, ईमेल पता, भाषा की पसंद और, यदि आप जोड़ें, तो खेत का नाम और स्थान। यदि आप Google जोड़ते हैं, तो हम आपकी Google खाता आईडी और प्रोफ़ाइल फ़ोटो का URL भी सहेजते हैं।',
@@ -98,8 +98,8 @@ export default {
   'Soil photos, Grad-CAM heatmaps, SHAP charts, leaf photos and PDF reports are kept in a temporary server cache. They are cleared about {minutes} minutes after your last step and are never stored in your account record.':
     'मिट्टी की फ़ोटो, Grad-CAM हीटमैप, SHAP चार्ट, पत्ती की फ़ोटो और PDF रिपोर्ट अस्थायी सर्वर कैश में रखी जाती हैं। आपके अंतिम चरण के लगभग {minutes} मिनट बाद ये हट जाती हैं और आपके खाता रिकॉर्ड में कभी सहेजी नहीं जातीं।',
   'Outside services': 'बाहरी सेवाएँ',
-  'Google Sign-In checks who you are when you choose Google. Weather lookups send the place you search to Google Weather. Mandi Bhav sends the state and district to CEDA Agmarknet. AI explanations are sent to the configured AI provider without your name, email or location.':
-    'जब आप Google चुनते हैं तो Google Sign-In आपकी पहचान जाँचता है। मौसम खोज में आपका खोजा गया स्थान Google Weather को भेजा जाता है। मंडी भाव राज्य और ज़िला CEDA Agmarknet को भेजता है। AI व्याख्याएँ आपके नाम, ईमेल या स्थान के बिना कॉन्फ़िगर किए गए AI प्रदाता को भेजी जाती हैं।',
+  'Google Sign-In checks who you are when you choose Google. Weather lookups send the place you search to Google Weather. Mandi Bhav fetches daily mandi prices from data.gov.in on the server; your state and date choices are not shared with data.gov.in. AI explanations are sent to the configured AI provider without your name, email or location.':
+    'जब आप Google चुनते हैं तो Google Sign-In आपकी पहचान जाँचता है। मौसम खोज में आपका खोजा गया स्थान Google Weather को भेजा जाता है। मंडी भाव सर्वर पर data.gov.in से रोज़ के मंडी भाव लाता है; आपके राज्य और तारीख की पसंद data.gov.in के साथ साझा नहीं की जाती। AI व्याख्याएँ आपके नाम, ईमेल या स्थान के बिना कॉन्फ़िगर किए गए AI प्रदाता को भेजी जाती हैं।',
   'API keys stay on the server and are never sent to your browser.':
     'API कुंजियाँ सर्वर पर रहती हैं और कभी आपके ब्राउज़र को नहीं भेजी जातीं।',
   'Cookies and sessions': 'कुकीज़ और सत्र',

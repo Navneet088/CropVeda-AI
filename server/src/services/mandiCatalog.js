@@ -1,6 +1,7 @@
 // Mandi Bhav catalog: a curated basket of major Indian anaaj (cereals, pulses,
-// oilseeds) mapped to CEDA Agmarknet commodity ids. Prices are always fetched
-// live by commodity id; images are self-hosted under web/public/grains.
+// oilseeds) mapped to the commodity names in the data.gov.in daily mandi feed
+// (Agmarknet, Ministry of Agriculture and Farmers Welfare). Images are
+// self-hosted under web/public/grains.
 
 export const MANDI_CATEGORIES = Object.freeze([
   { id: 'cereals', label: 'Cereals & millets', localLabel: 'Anaaj' },
@@ -8,7 +9,9 @@ export const MANDI_CATEGORIES = Object.freeze([
   { id: 'oilseeds', label: 'Oilseeds', localLabel: 'Telhan' },
 ]);
 
-// census_state_id values used by CEDA Agmarknet (0 = all India).
+// State / UT ids used by the API (0 = all India). The data.gov.in feed lists
+// states by name, so matchMandiStateIds maps those names (and known spellings)
+// onto these ids.
 export const MANDI_STATES = Object.freeze([
   { id: 0, name: 'All India' },
   { id: 1, name: 'Jammu & Kashmir' },
@@ -61,7 +64,6 @@ const CC = {
 export const MANDI_CATALOG = Object.freeze([
   {
     id: 'wheat',
-    commodityId: 1,
     name: 'Wheat',
     localName: 'Gehun',
     category: 'cereals',
@@ -71,7 +73,6 @@ export const MANDI_CATALOG = Object.freeze([
   },
   {
     id: 'paddy',
-    commodityId: 2,
     name: 'Paddy (Dhan)',
     localName: 'Dhan',
     category: 'cereals',
@@ -81,7 +82,6 @@ export const MANDI_CATALOG = Object.freeze([
   },
   {
     id: 'rice',
-    commodityId: 3,
     name: 'Rice',
     localName: 'Chawal',
     category: 'cereals',
@@ -91,7 +91,6 @@ export const MANDI_CATALOG = Object.freeze([
   },
   {
     id: 'maize',
-    commodityId: 4,
     name: 'Maize',
     localName: 'Makka',
     category: 'cereals',
@@ -101,7 +100,6 @@ export const MANDI_CATALOG = Object.freeze([
   },
   {
     id: 'jowar',
-    commodityId: 5,
     name: 'Jowar',
     localName: 'Sorghum',
     category: 'cereals',
@@ -111,7 +109,6 @@ export const MANDI_CATALOG = Object.freeze([
   },
   {
     id: 'bajra',
-    commodityId: 28,
     name: 'Bajra',
     localName: 'Pearl millet',
     category: 'cereals',
@@ -121,7 +118,6 @@ export const MANDI_CATALOG = Object.freeze([
   },
   {
     id: 'ragi',
-    commodityId: 30,
     name: 'Ragi',
     localName: 'Finger millet',
     category: 'cereals',
@@ -130,8 +126,25 @@ export const MANDI_CATALOG = Object.freeze([
     credit: { author: 'Gaurav Dhwaj Khadka', license: 'CC BY 4.0', licenseUrl: CC.by40, sourceUrl: 'https://commons.wikimedia.org/wiki/File:Finger_millet.jpg' },
   },
   {
+    id: 'kodo',
+    name: 'Kodo Millet',
+    localName: 'Kodo',
+    category: 'cereals',
+    image: '/grains/kodo.webp',
+    imageAlt: 'Kodo millet grains in bowls',
+    credit: { author: 'Tonynirappathu', license: 'CC BY 4.0', licenseUrl: CC.by40, sourceUrl: 'https://commons.wikimedia.org/wiki/File:Kodo_Millet.jpg' },
+  },
+  {
+    id: 'kutki',
+    name: 'Kutki',
+    localName: 'Little millet',
+    category: 'cereals',
+    image: '/grains/kutki.webp',
+    imageAlt: 'Little millet (kutki) grains in bowls',
+    credit: { author: 'Tonynirappathu', license: 'CC BY 4.0', licenseUrl: CC.by40, sourceUrl: 'https://commons.wikimedia.org/wiki/File:Little_Millet.jpg' },
+  },
+  {
     id: 'barley',
-    commodityId: 29,
     name: 'Barley',
     localName: 'Jau',
     category: 'cereals',
@@ -141,7 +154,6 @@ export const MANDI_CATALOG = Object.freeze([
   },
   {
     id: 'chana',
-    commodityId: 6,
     name: 'Bengal Gram',
     localName: 'Chana',
     category: 'pulses',
@@ -151,7 +163,6 @@ export const MANDI_CATALOG = Object.freeze([
   },
   {
     id: 'tur',
-    commodityId: 49,
     name: 'Arhar (Tur)',
     localName: 'Tur',
     category: 'pulses',
@@ -161,7 +172,6 @@ export const MANDI_CATALOG = Object.freeze([
   },
   {
     id: 'urad',
-    commodityId: 8,
     name: 'Black Gram',
     localName: 'Urad',
     category: 'pulses',
@@ -171,7 +181,6 @@ export const MANDI_CATALOG = Object.freeze([
   },
   {
     id: 'moong',
-    commodityId: 9,
     name: 'Green Gram',
     localName: 'Moong',
     category: 'pulses',
@@ -181,7 +190,6 @@ export const MANDI_CATALOG = Object.freeze([
   },
   {
     id: 'masur',
-    commodityId: 63,
     name: 'Lentil',
     localName: 'Masoor',
     category: 'pulses',
@@ -190,8 +198,43 @@ export const MANDI_CATALOG = Object.freeze([
     credit: { author: 'Justinc', license: 'CC BY-SA 2.0', licenseUrl: CC.bySa20, sourceUrl: 'https://commons.wikimedia.org/wiki/File:3_types_of_lentil.jpg' },
   },
   {
+    id: 'matar',
+    name: 'Field Pea',
+    localName: 'Matar',
+    category: 'pulses',
+    image: '/grains/matar.webp',
+    imageAlt: 'Dried yellow field peas',
+    credit: { author: 'Billjones94', license: 'CC BY-SA 4.0', licenseUrl: CC.bySa40, sourceUrl: 'https://commons.wikimedia.org/wiki/File:Raw_(dried)_yellow_peas.jpg' },
+  },
+  {
+    id: 'lobia',
+    name: 'Cowpea',
+    localName: 'Lobia',
+    category: 'pulses',
+    image: '/grains/lobia.webp',
+    imageAlt: 'Cowpea (lobia) seeds',
+    credit: { author: 'Shagil Kannur', license: 'CC BY-SA 4.0', licenseUrl: CC.bySa40, sourceUrl: 'https://commons.wikimedia.org/wiki/File:Seeds_of_Cowpea_at_Attappady_in_Kerala.jpg' },
+  },
+  {
+    id: 'sem',
+    name: 'Field Bean',
+    localName: 'Sem',
+    category: 'pulses',
+    image: '/grains/sem.webp',
+    imageAlt: 'Field bean (sem) seeds',
+    credit: { author: 'Shagil Kannur', license: 'CC BY-SA 4.0', licenseUrl: CC.bySa40, sourceUrl: 'https://commons.wikimedia.org/wiki/File:Seeds_of_Lablab_purpureus_at_Attappady_in_Kerala_.jpg' },
+  },
+  {
+    id: 'guar',
+    name: 'Guar Seed',
+    localName: 'Gwar',
+    category: 'pulses',
+    image: '/grains/guar.webp',
+    imageAlt: 'Guar (cluster bean) seeds',
+    credit: { author: 'Ton Rulkens', license: 'CC BY-SA 2.0', licenseUrl: CC.bySa20, sourceUrl: 'https://commons.wikimedia.org/wiki/File:Guar_seeds_(7856427394).jpg' },
+  },
+  {
     id: 'groundnut',
-    commodityId: 10,
     name: 'Groundnut',
     localName: 'Moongfali',
     category: 'oilseeds',
@@ -201,7 +244,6 @@ export const MANDI_CATALOG = Object.freeze([
   },
   {
     id: 'mustard',
-    commodityId: 12,
     name: 'Mustard',
     localName: 'Sarson',
     category: 'oilseeds',
@@ -211,7 +253,6 @@ export const MANDI_CATALOG = Object.freeze([
   },
   {
     id: 'soybean',
-    commodityId: 13,
     name: 'Soybean',
     localName: 'Soyabean',
     category: 'oilseeds',
@@ -221,7 +262,6 @@ export const MANDI_CATALOG = Object.freeze([
   },
   {
     id: 'til',
-    commodityId: 11,
     name: 'Sesamum',
     localName: 'Til',
     category: 'oilseeds',
@@ -231,7 +271,6 @@ export const MANDI_CATALOG = Object.freeze([
   },
   {
     id: 'sunflower',
-    commodityId: 14,
     name: 'Sunflower',
     localName: 'Surajmukhi',
     category: 'oilseeds',
@@ -239,10 +278,29 @@ export const MANDI_CATALOG = Object.freeze([
     imageAlt: 'Striped sunflower seeds close-up',
     credit: { author: 'Bobyellow', license: 'CC BY-SA 4.0', licenseUrl: CC.bySa40, sourceUrl: 'https://commons.wikimedia.org/wiki/File:Whole_Sunflower_seed.jpg' },
   },
+  {
+    id: 'castor',
+    name: 'Castor',
+    localName: 'Arandi',
+    category: 'oilseeds',
+    image: '/grains/castor.webp',
+    imageAlt: 'Castor seeds close-up',
+    credit: { author: 'Unknown author', license: 'Public domain', licenseUrl: '', sourceUrl: 'https://commons.wikimedia.org/wiki/File:Castor_beans.jpg' },
+  },
 ]);
 
 export const MANDI_STATE_IDS = new Set(MANDI_STATES.map((state) => state.id));
 export const MANDI_ITEM_IDS = Object.freeze(MANDI_CATALOG.map((item) => item.id));
+
+// Calendar bounds for fetching one day's Mandi board. The upper bound is the
+// newest date present in the data.gov.in feed (the anchor discovered at runtime).
+export const MANDI_MIN_DATE = '2000-01-01';
+
+export function isValidMandiDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
 
 export function mandiStateName(stateId) {
   return MANDI_STATES.find((state) => state.id === stateId)?.name || '';
@@ -250,4 +308,125 @@ export function mandiStateName(stateId) {
 
 export function mandiItemById(itemId) {
   return MANDI_CATALOG.find((item) => item.id === itemId) || null;
+}
+
+// ---------------------------------------------------------------------------
+// data.gov.in name matching
+// ---------------------------------------------------------------------------
+
+function normalizeStateKey(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z]+/g, ' ')
+    .trim()
+    .replace(/^the /, '');
+}
+
+const STATE_IDS_BY_NAME = new Map();
+for (const state of MANDI_STATES) {
+  if (state.id === 0) continue;
+  STATE_IDS_BY_NAME.set(normalizeStateKey(state.name), [state.id]);
+}
+// Spellings used by Agmarknet / data.gov.in that differ from the labels above.
+const STATE_NAME_ALIASES = [
+  ['andaman and nicobar', [35]],
+  ['delhi', [7]],
+  ['keralam', [32]],
+  ['orissa', [21]],
+  ['pondicherry', [34]],
+  ['uttaranchal', [5]],
+  ['chattisgarh', [22]],
+  ['daman and diu', [25]],
+  ['dadra and nagar haveli', [26]],
+  ['dadra and nagar haveli and daman and diu', [25, 26]],
+];
+for (const [name, ids] of STATE_NAME_ALIASES) STATE_IDS_BY_NAME.set(name, ids);
+
+export function matchMandiStateIds(name) {
+  const ids = STATE_IDS_BY_NAME.get(normalizeStateKey(name));
+  return ids ? [...ids] : [];
+}
+
+function normalizeCommodityKey(value) {
+  return String(value || '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+const hasSplitForm = (name) => /\bdal\b/.test(name) || /\bsplit\b/.test(name);
+
+// Each rule maps an Agmarknet commodity name onto one catalog item. Pulses list
+// both whole grain and dal/split forms; whole rows are primary and split rows
+// are secondary so a state uses dal only when no whole grain is listed.
+const COMMODITY_MATCHERS = [
+  { id: 'wheat', test: (name) => /^wheat\b/.test(name) },
+  { id: 'paddy', test: (name) => /^paddy\b/.test(name) },
+  { id: 'rice', test: (name) => /^rice\b/.test(name) && !/bran/.test(name) },
+  { id: 'maize', test: (name) => /^maize\b/.test(name) },
+  { id: 'jowar', test: (name) => /^(jowar|sorghum)\b/.test(name) },
+  { id: 'bajra', test: (name) => /^(bajra|pearl millet)\b/.test(name) },
+  { id: 'ragi', test: (name) => /^(ragi|finger millet)\b/.test(name) },
+  { id: 'kodo', test: (name) => /^(kodo|kodra|varagu)\b/.test(name) },
+  { id: 'kutki', test: (name) => /^(kutki|little millet|samai)\b/.test(name) },
+  { id: 'barley', test: (name) => /^barley\b/.test(name) },
+  {
+    id: 'chana',
+    test: (name) => /^(bengal gram|gram|chana|kabuli chana)\b/.test(name) && !/\braw\b/.test(name),
+    secondary: hasSplitForm,
+  },
+  {
+    id: 'tur',
+    test: (name) => /^(red gram|arhar|tur|pigeon pea|pegeon pea)\b/.test(name) && !/fali/.test(name),
+    secondary: hasSplitForm,
+  },
+  {
+    id: 'urad',
+    test: (name) => /^(black gram|urad)\b/.test(name),
+    secondary: hasSplitForm,
+  },
+  {
+    id: 'moong',
+    test: (name) => /^(green gram|moong)\b/.test(name),
+    secondary: hasSplitForm,
+  },
+  {
+    id: 'masur',
+    test: (name) => /^(lentil|masur|masoor)\b/.test(name),
+    secondary: hasSplitForm,
+  },
+  {
+    id: 'matar',
+    test: (name) => /^(field pea|matar)\b/.test(name)
+      || /^peas\s*[(,]\s*dry/.test(name)
+      || /^dry peas\b/.test(name),
+  },
+  { id: 'lobia', test: (name) => /^(lobia|karamani)\b/.test(name) || /^cowpea\s*\(\s*lobia/.test(name) },
+  { id: 'sem', test: (name) => /^(field bean|sem)\b/.test(name) },
+  { id: 'guar', test: (name) => /^(guar seed|cluster bean seed)\b/.test(name) },
+  {
+    id: 'groundnut',
+    test: (name) => /^ground\s?nut\b/.test(name) && !/\boil\b/.test(name),
+    secondary: (name) => /pods?\b/.test(name) || hasSplitForm(name),
+  },
+  { id: 'mustard', test: (name) => /^mustard\b/.test(name) && !/\boil\b/.test(name) },
+  { id: 'soybean', test: (name) => /^soy(a)?bean\b/.test(name) },
+  { id: 'til', test: (name) => /^(sesamum|sesame|til)\b/.test(name) },
+  { id: 'sunflower', test: (name) => /^sunflower\b/.test(name) && !/\boil\b/.test(name) },
+  { id: 'castor', test: (name) => /^castor( seed)?\b/.test(name) },
+];
+
+export function matchMandiCommodity(name) {
+  const normalized = normalizeCommodityKey(name);
+  if (!normalized) return null;
+  for (const rule of COMMODITY_MATCHERS) {
+    if (!rule.test(normalized)) continue;
+    return {
+      itemId: rule.id,
+      form: rule.secondary?.(normalized) ? 'secondary' : 'primary',
+    };
+  }
+  return null;
+}
+
+export function matchMandiItemId(name) {
+  return matchMandiCommodity(name)?.itemId || null;
 }

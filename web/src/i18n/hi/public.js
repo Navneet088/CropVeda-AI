@@ -62,8 +62,8 @@ export default {
     'आपके स्थान के पूर्वानुमान, बारिश का अनुमान, सलाह और सेव किया मौसम इतिहास देखें।',
   'Explore weather': 'मौसम देखें',
   'Follow Mandi Bhav': 'मंडी भाव देखें',
-  'Browse the latest available Agmarknet rates for major anaaj and estimate a sale basket.':
-    'प्रमुख अनाजों के लिए Agmarknet के ताज़ा उपलब्ध भाव देखें और बिक्री का अनुमान लगाएं।',
+  'Browse the latest available data.gov.in rates for 25 anaaj and estimate a sale basket.':
+    'data.gov.in से 25 अनाजों के ताज़ा उपलब्ध भाव देखें और बिक्री का अनुमान लगाएं।',
   'Explore mandi prices': 'मंडी भाव देखें',
   'Keep your field history': 'अपने खेत का रिकॉर्ड रखें',
   'Revisit saved analyses and past notes without starting over.':

@@ -25,10 +25,13 @@ export function createMandiRouter({ mandi, limiters }) {
       );
     }
     try {
-      const overview = await mandi.getOverview({ stateId: parsed.data.state });
+      const overview = await mandi.getOverview({
+        stateId: parsed.data.state,
+        date: parsed.data.date ?? null,
+      });
       res.json(overview);
     } catch (error) {
-      throw toMandiAppError(error, { retryMinutes: mandi.getQuotaState?.().retryMinutes ?? null });
+      throw toMandiAppError(error, { retryMinutes: mandi.getRetryMinutes?.() ?? null });
     }
   }));
 

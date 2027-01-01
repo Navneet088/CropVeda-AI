@@ -2,6 +2,64 @@
 
 Newest first.
 
+## 2027-01-01 — Mandi Bhav moved to data.gov.in (25 anaaj, saved-day calendar)
+
+Mandi Bhav now reads the **data.gov.in** "Current Daily Price of Various Commodities from Various Markets (Mandi)" resource (`9ef84268-d588-465a-a308-a864a43d0070`, Agmarknet / Ministry of Agriculture and Farmers Welfare) keyed by `DATA_GOV_API_KEY` instead of CEDA, expands the catalog to all 25 anaaj present in that feed, and rewrites the date calendar around saved daily snapshots. This supersedes the CEDA-based date-calendar entry below. Details: [`docs/features/mandi-bhav.md`](docs/features/mandi-bhav.md).
+
+### Added
+
+- **data.gov.in source:** `DATA_GOV_API_KEY` (server-side only, sent as the `api-key` query parameter, redacted from errors/logs), `DATA_GOV_BASE_URL` (default the resource URL), `DATA_GOV_TIMEOUT_MS` (2000–180000, default 30000), `MANDI_ARCHIVE_TTL_DAYS` (1–366, default 30). `CEDA_API_KEY` remains only as a legacy fallback (warns `mandi.legacy_key_alias` when used).
+- **25-item catalog:** every anaaj-type commodity in the data.gov.in feed — 10 cereals & millets (added `kodo`, `kutki`), 9 pulses (added `matar`, `lobia`, `sem`, `guar`) and 6 oilseeds (added `castor`). New local WebP photos and credits under `web/public/grains/` (now 25 photos, ~1.37 MB); non-anaaj commodities (vegetables, fruits, spices, oils) are excluded.
+- **Refresh model:** one single-flight full-feed refresh per TTL (`PAGE_LIMIT=1000`, `PAGE_CONCURRENCY=3`, `MAX_PAGES=40`, `MAX_RECORDS=40000`), aggregated per state and All India into daily snapshots; `state=0`..`36` and strict `date` query validation unchanged, but there is no hourly quota counter. HTTP 429 honours `Retry-After` (capped at 3600 s, default 5 min); failed refreshes cool down 60 s.
+- **Saved-day archive and calendar:** cache keys are `dgov:<ns>:meta` (TTL `MANDI_CACHE_TTL_MINUTES`, default 360) and `dgov:<ns>:day:<YYYY-MM-DD>` (one snapshot per feed day, kept `max(cache TTL, MANDI_ARCHIVE_TTL_DAYS)` = 30 days by default; existing `mandi_price_cache` table, no migration). `availableDates` lists fresh saved days; the calendar enables only the latest feed day and days that were actually saved. Response adds `availableDates` and `provider: "data-gov-in"`; `source.name` is `"data.gov.in"`, `source.priceNote` credits the Ministry of Agriculture and Farmers Welfare (Agmarknet).
+- **Date semantics:** data.gov.in publishes only the current day's prices (live feed: 8,388 records, 171 commodities, 22 states, all dated 01/01/2027, fetched as 9 pages of 1,000). Past dates are served only from stored day snapshots; an unsaved past date returns 404 `MANDI_DATE_NOT_ARCHIVED` (exposed explanation), a date after the feed anchor returns 400 `MANDI_DATE_AFTER_FEED`. A saved past day is served immediately with no live refresh wait.
+- **Tests/docs:** `server/test/mandi.test.js` rewritten (**35 tests in 6 suites**: catalog/matchers, records/snapshots, configuration, service/cache/archive, unconfigured routes, configured routes); `server/test/helpers.js` blanks both env keys so tests never call data.gov.in; `docs/features/mandi-bhav.md`, `docs/API.md`, `docs/ARCHITECTURE.md`, `docs/DATABASE.md`, `docs/REQUIREMENTS.md`, `docs/SECURITY.md`, `docs/features/deployment.md`, `docs/features/i18n.md`, `README.md` and `.env.example` updated.
+
+### Changed
+
+- **Removed:** CEDA price/arrival machinery (`mandiDistricts.js`, `getDistrictOverview`, commodity ids, `arrival` quantities — now always `arrival: null`, and per-item `qty:`/`hprice:` cache rows). The frontend drops arrival lines, adds saved-day calendar gating/hint, updated data.gov.in wording and Hindi copy (1,340 i18n keys, 909 literal `t()` calls across 47 files). `npm run build`: 2,318 modules, `index-BcYGdVCQ.js` 698.71 kB, `index-DqLOiVWS.css` 145.58 kB.
+- **API contract:** `items[]` no longer contains `commodityId`; `price` is the modal/min/max across mandis in the selected state (or All India) for the newest `arrival_date` in the snapshot, whole-grain forms preferred over split/dal; response adds `availableDates`. Notices, 503 messages and 404/400 date errors name data.gov.in / `DATA_GOV_API_KEY`, never the key or upstream URL.
+
+### Verified
+
+- `npm run lint` clean; `node web/scripts/check-i18n.mjs` OK; `npm run build` succeeded (pre-existing >500 kB chunk warning only); `npm run test:py` 28 passed; `npm audit --omit=dev` 0 vulnerabilities; `npm test` full run **172 tests, 172 pass, 0 fail** (27 suites; Mandi 35/35).
+- Local live check with the real `DATA_GOV_API_KEY` (temporary user removed): **57/57 checks passed** — latest All India 200 (~5 s) with 25 priced items, anchor `2027-01-01`, `availableDates: ["2027-01-01"]`; states 3/9/27/33; dated anchor; unsaved past date 404 `MANDI_DATE_NOT_ARCHIVED`; future date 400 `MANDI_DATE_AFTER_FEED`; invalid/duplicate/extra query params 400; unauthenticated 401; `no-store`; strict CSP; no key, `api-key=` or upstream host in responses, page HTML, bundle or logs.
+- Production-build browser check against a fixture API (1440/768/360 px + Hindi): **65/65 checks passed**, zero console errors — 25 cards/photos, saved-days gating, saved-day loading, dated partial/empty boards, 404 recovery, calendar keyboard/focus, no overflow.
+
+### Not yet verified / caveats
+
+- Only the current feed day (01/01/2027) was available during verification; the multi-day archive accumulates from saved daily snapshots (no historical backfill). data.gov.in provides no arrival quantities and covers 22 states in the live feed, so many states show calm "No trade reported" cards.
+- Forced live data.gov.in 429/5xx/timeout and production-side checks are recorded in [`docs/features/deployment.md`](docs/features/deployment.md) after redeploy.
+
+## 2027-01-01 — Mandi Bhav date calendar (CEDA Agmarknet; superseded by the data.gov.in migration above)
+
+Customers can now pick a specific calendar day on Mandi Bhav instead of only seeing the latest snapshot. Details: [`docs/features/mandi-bhav.md`](docs/features/mandi-bhav.md).
+
+### Added
+
+- **Date picker on Mandi Bhav:** a compact calendar popover beside the state selector (`.mandi-date__trigger` / `#mandi-calendar`, `role="dialog"`). Month navigation is clamped to Jan 2000…the feed anchor month; days after the feed's latest date and days before 2000-01-01 are disabled; the feed anchor day is marked "latest"; Arrow keys move between days, Escape and outside clicks close, selection returns focus to the trigger; footer shows "Latest feed date: …" and **Show latest available**. Works at 360/768/1440 px with full Hindi copy.
+- **Dated API:** `GET /api/mandi/overview?state=<id>&date=YYYY-MM-DD` returns that day's CEDA Agmarknet modal rates and arrivals (blank/absent `date` stays the latest board). Response adds `selectedDate` (date or `null`) and `feedAnchorDate`; notices cover fetching a day, quota exhausted with a saved day, partial days, key rejection/outage and empty days (`dataAsOf: null`, 18 calm empty cards).
+- **Dated cache:** reuses `mandi_price_cache` (no migration) with keys `hprice:<ns>:<state>:<date>:<item>` and `hqty:<ns>:<state>:<date>:<item>`, fixed 7-day TTL; date fetches use exact single-day CEDA windows (`from_date = to_date = date`), share the anchor probe and one single-flight job per state+date (`refresh:<ns>:<state>:<date>`), honour the 40/hour quota and the 20-call arrival reserve, and store empty days for 7 days so revisits cost zero calls.
+- **Validation:** `MANDI_MIN_DATE = '2000-01-01'`; malformed/impossible/pre-2000 dates return 400 `VALIDATION_ERROR` with `fields.date = 'Choose a valid date.'`; dates after the feed anchor return 400 `MANDI_DATE_AFTER_FEED` (`fields.date` names the cutoff); unknown keys/duplicate params rejected before any CEDA call.
+- **Tests:** 10 new tests in `server/test/mandi.test.js` (34 tests in 6 suites): exact-day summary helpers, 7 dated service cases (exact-day windows/cache/zero-call revisit, arrival reserve + later top-up, after-feed and invalid dates, empty day, single-flight, stale day notices), 2 dated route cases.
+
+### Changed
+
+- **Frontend:** `web/src/pages/MandiPage.jsx` keeps the chosen date when the state changes, appends `&date=…` to the overview request, keeps the 3 s polling/refreshing flow unchanged, and shows dated copy on the board header, price cards, empty cards and per-line basket values (computed from the displayed day's price). New helpers in `web/src/lib/mandi.js`; calendar styles in `web/src/styles/mandi.css`; Hindi strings in `web/src/i18n/hi/mandi.js` and dated notice/error patterns in `web/src/i18n/server.js` (1,318 keys, 906 literal `t()` calls).
+- **Docs:** `docs/features/mandi-bhav.md`, `docs/API.md`, `docs/ARCHITECTURE.md`, `docs/DATABASE.md`, `docs/REQUIREMENTS.md` (FR-28/FR-36, verification), `README.md`.
+
+### Verified
+
+- `npm run lint` clean; `node web/scripts/check-i18n.mjs` OK (1,318 keys, 906 calls); `npm run build` succeeded (pre-existing >500 kB chunk warning only; `index-CZ80m2wy.js` 680.83 kB, `index-CXR0ipND.css` 142.13 kB).
+- Full `npm test`: **171 tests, 171 pass, 0 fail** (27 suites; Mandi 34/34). `npm run test:py`: **28 passed**. `npm audit --omit=dev`: 0 vulnerabilities.
+- Browser check of the built SPA against a temporary fixture API (headless Chrome CDP, 1440×900 / 768×900 / 360×800, no live CEDA/DB calls): **51/51 checks passed**, zero console errors/exceptions — open/close, keyboard/Escape/outside click, focus return, disabled days after the feed anchor, month navigation, dated and empty-day boards, state change keeping the date, "Show latest available" reset, EN↔हिं toggle, no horizontal overflow at any width, screenshots reviewed.
+
+### Not yet verified / caveats
+
+- A live dated fetch against the real CEDA quota was not run in this pass (dated service/route behaviour is covered by tests with fake CEDA and the real DB; the shared 40/hour live quota can be exhausted).
+- The calendar only allows dates on or before the latest feed anchor (30 Oct 2025 on the live feed); dates after it are disabled in the UI and rejected by the API.
+- Each new calendar day can cost up to 18 CEDA calls (cached 7 days afterwards); opening many new days in one hour may exhaust the shared quota and show a calm saved-day/no-quota state.
+
 ## 2026-12-31 — Security audit remediation (F-01..F-11)
 
 Full defect matrix, controls and residual risks: [`docs/SECURITY.md`](docs/SECURITY.md).

@@ -40,7 +40,7 @@ export function PrivacyPage() {
           <p className="lede">
             {t('CropVeda AI is a field advisory tool. This notice explains what the app saves, which outside services it uses and how you can export or delete your data.')}
           </p>
-          <p className="small muted">{t('Last updated: 31 December 2026')}</p>
+          <p className="small muted">{t('Last updated: 1 January 2027')}</p>
 
           <section className="legal-section">
             <h2>{t('What we save')}</h2>
@@ -65,7 +65,7 @@ export function PrivacyPage() {
             <h2>{t('Outside services')}</h2>
             <ul className="legal-list">
               <li>
-                {t('Google Sign-In checks who you are when you choose Google. Weather lookups send the place you search to Google Weather. Mandi Bhav sends the state and district to CEDA Agmarknet. AI explanations are sent to the configured AI provider without your name, email or location.')}
+                {t('Google Sign-In checks who you are when you choose Google. Weather lookups send the place you search to Google Weather. Mandi Bhav fetches daily mandi prices from data.gov.in on the server; your state and date choices are not shared with data.gov.in. AI explanations are sent to the configured AI provider without your name, email or location.')}
               </li>
               <li>
                 {t('API keys stay on the server and are never sent to your browser.')}

@@ -56,8 +56,8 @@ export default {
 
   // Overview — mandi teaser
   'Anaaj rates & sale basket': 'अनाज के भाव और बिक्री की टोकरी',
-  'Latest available wholesale mandi rates for 18 cereals, pulses and oilseeds. Add your produce to the basket to estimate what it could fetch at modal rates.':
-    '18 अनाजों, दालों और तिलहनों के ताज़ा उपलब्ध होलसेल मंडी भाव। अपनी उपज टोकरी में जोड़कर अंदाज़ा लगाएं कि मॉडल भाव पर उसका कितना मिल सकता है।',
+  'Latest available wholesale mandi rates for 25 anaaj — cereals, pulses and oilseeds — from data.gov.in. Add your produce to the basket to estimate what it could fetch at modal rates.':
+    'data.gov.in से 25 अनाजों — अनाज व मोटे अनाज, दालें और तिलहन — के ताज़ा उपलब्ध होलसेल मंडी भाव। अपनी उपज टोकरी में जोड़कर अंदाज़ा लगाएं कि सामान्य भाव पर उसका कितना मिल सकता है।',
   'Open Mandi Bhav': 'मंडी भाव खोलें',
 
   // Overview — plant teaser
