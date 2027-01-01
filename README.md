@@ -39,6 +39,239 @@ CropVeda AI v2 is a Node.js + React application that reuses the existing trained
 | Mandi Bhav | data.gov.in resource API (server-side key in query string, redacted from logs/errors), PostgreSQL shared snapshot cache (`dgov:` meta TTL 6 h; one saved day row per feed day for 30 days), single-flight paginated full-feed refresh, saved-days calendar, local WebP grain photos, `localStorage` sale basket |
 | Tests | `node --test` + `supertest` + `node:assert` (172 Node tests), pytest suite for the retained Python modules and security hardening (28 tests) |
 
+## Architecture
+
+CropVeda AI v2 is a **single-container web application**: a React SPA talks to one Node.js API on the same origin, and the API serves the SPA, orchestrates a local Python ML sidecar, stores durable state in PostgreSQL and calls external data and AI providers with server-side keys. The seven diagrams below walk from system context to delivery; deeper implementation notes are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+- **One origin in production.** Vercel Container Runtime (`dub1`, 1 vCPU / 2 GB) runs Node 22 and the Python 3.13 sidecar together; locally the same pieces run as separate processes.
+- **Durable and ephemeral state are separate.** PostgreSQL holds the seven tables; uploaded photos, Grad-CAM/SHAP charts and PDF reports live in a per-instance runtime cache with a 30-minute sliding TTL.
+- **Secrets stay server-side.** The browser reaches only the app's own origin under strict CSP; weather, Mandi Bhav, AI and Google token keys are used only by Node.
+
+### 1. System context and containers
+
+```mermaid
+flowchart TB
+    subgraph Client["Browser"]
+        Spa("React 19 SPA · Vite<br/>English + Hindi UI<br/>local fonts · no CDN<br/>localStorage: locale,<br/>notes, sale basket")
+    end
+
+    subgraph Container["Vercel Container · dub1"]
+        Api("Node 22 · Express 5<br/>/api · sessions · CSRF<br/>Zod validation<br/>serves web/dist + /privacy")
+        Sidecar("Python 3.13 · Flask sidecar<br/>127.0.0.1:5055<br/>shared-secret header")
+        Models("Model artifacts<br/>ResNet18 · crop sklearn<br/>XGBoost · EfficientNet-B2<br/>ReportLab PDF")
+        Cache[("Runtime cache<br/>30 min sliding TTL<br/>Grad-CAM · SHAP<br/>leaf photo · PDF")]
+        Sidecar --> Models
+        Sidecar -->|"writes charts · PDF"| Cache
+        Api -->|"HTTP loopback"| Sidecar
+        Api -->|"write uploads"| Cache
+    end
+
+    subgraph Deps["Data & outbound services"]
+        Pg[("Supabase PostgreSQL<br/>pooler :6543 · TLS + CA<br/>role cropveda_app<br/>7 tables · JSONB results")]
+        Ext("Server-side APIs<br/>Google Weather v1<br/>Open-Meteo geocoder<br/>data.gov.in · Agmarknet<br/>AI: LLM → Groq → Gemini<br/>Sarvam → rules fallback<br/>Google ID token verify")
+    end
+
+    Spa -->|"HTTPS · session cookie · CSRF token"| Api
+    Api -->|"pg · parameterised SQL"| Pg
+    Api -->|"weather · mandi · AI chain"| Ext
+    Cache ~~~ Pg
+    Cache ~~~ Ext
+
+    classDef client fill:#fbf6ec,stroke:#b9a98c,color:#1f2b23
+    classDef api fill:#234d36,stroke:#173524,color:#ffffff
+    classDef storage fill:#e5eef4,stroke:#34596e,color:#17313f
+    classDef ml fill:#f8e6dc,stroke:#a64b2a,color:#6c2c14
+    classDef external fill:#f7ebd4,stroke:#9a6219,color:#5f3b0d
+    classDef cache fill:#fffdf8,stroke:#9a6219,color:#5f3b0d
+    class Spa client
+    class Api api
+    class Pg storage
+    class Cache cache
+    class Sidecar,Models ml
+    class Ext external
+    style Cache stroke-dasharray: 5 4
+    style Client fill:#fbf6ec,stroke:#c9bda8,color:#3c4a40
+    style Container fill:#f4efe3,stroke:#9fb6a4,color:#234d36
+    style Deps fill:#f9f3e6,stroke:#dcc8a1,color:#6f4510
+    linkStyle 0,1,2,3,4,5,6 stroke:#5d6f62,stroke-width:1.5px
+```
+
+**Figure 1 — System context and containers.** Development runs three processes (Node `4000`, Vite `5173`, Flask `5055`); production packages the built SPA, Node API and sidecar into one container, with Vercel routing public traffic to port 80. PostgreSQL is the only durable store; model weights are bundled artifacts in the image.
+
+### 2. Request and security pipeline
+
+```mermaid
+flowchart LR
+    S1("1 · Transport &amp; session<br/>pino-http · request ID<br/>Helmet: strict CSP · HSTS<br/>Permissions-Policy: camera<br/>JSON / form ≤ 100 kB<br/>PostgreSQL session store<br/>HttpOnly · SameSite=Lax<br/>rolling idle + 30-day max")
+
+    S2("2 · Guards &amp; validation<br/>rate limiters<br/>CSRF token + Origin guard<br/>stateless anonymous CSRF<br/>requireAuth · Zod schemas<br/>per-user limiter · budgets<br/>concurrency gate · 503")
+
+    S3("3 · Routers &amp; services<br/>auth · /api/me<br/>analyses · plant disease<br/>weather · mandi<br/>PostgreSQL · ML sidecar<br/>runtime cache · AI chain<br/>upstream APIs · server keys")
+
+    S4("4 · Response &amp; errors<br/>curated error codes<br/>generic 5xx · requestId<br/>validation 400 + fields<br/>no-store on private data<br/>artifacts &amp; cache")
+
+    S1 --> S2 --> S3 --> S4
+
+    classDef edge fill:#e5eef4,stroke:#34596e,color:#17313f
+    classDef guard fill:#f7ebd4,stroke:#9a6219,color:#5f3b0d
+    classDef api fill:#234d36,stroke:#173524,color:#ffffff
+    classDef err fill:#f8e6dc,stroke:#a64b2a,color:#6c2c14
+    class S1 edge
+    class S2 guard
+    class S3 api
+    class S4 err
+```
+
+**Figure 2 — Express request pipeline.** Every request follows this order in `server/src/app.js`: transport hardening and PostgreSQL-backed sessions, guards and validation (CSRF/Origin, authentication, per-user and route limits, daily budgets and the concurrency gate), service routers, then curated error responses. Body limits are enforced before any business logic.
+
+### 3. Soil analysis, crop, fertilizer and report flow
+
+```mermaid
+flowchart LR
+    S1("1 · Soil health type<br/>POST /api/analyses<br/>photo · Sharp normalise<br/>EXIF stripped · ≤ 1024 px<br/>soil.jpg in runtime cache<br/>/soil · ResNet18<br/>Grad-CAM heatmap<br/>AI note · English + Hindi<br/>analyses draft row")
+
+    S2("2 · Crop recommendation<br/>POST /:id/crop · 7 inputs<br/>/crop · sklearn model<br/>top 5 crops<br/>AI note · English + Hindi<br/>saves crop inputs prefill<br/>resets fertilizer stage")
+
+    S3("3 · Fertilizer &amp; deficiency<br/>POST /:id/fertilizer<br/>19 inputs · XGBoost + SHAP<br/>7-parameter health score<br/>AI note · English + Hindi<br/>status = complete")
+
+    S4("4 · Report &amp; voice<br/>POST /:id/report<br/>ReportLab PDF<br/>POST /:id/voice · Sarvam<br/>11 Indian languages<br/>artifacts expire after<br/>30 min sliding TTL")
+
+    S1 --> S2 --> S3 --> S4
+
+    classDef s1 fill:#f8e6dc,stroke:#a64b2a,color:#6c2c14
+    classDef s2 fill:#f7ebd4,stroke:#9a6219,color:#5f3b0d
+    classDef s3 fill:#234d36,stroke:#173524,color:#ffffff
+    classDef s4 fill:#e5eef4,stroke:#34596e,color:#17313f
+    class S1 s1
+    class S2 s2
+    class S3 s3
+    class S4 s4
+```
+
+**Figure 3 — Three-step analysis plus report and voice.** The three stages update one `analyses` row (draft → crop → fertilizer complete), each calling the sidecar for prediction/explainability and the AI chain (or rules fallback) for an English + Hindi note. Report and voice requests run through the same sidecar; generated reports share the runtime cache's 30-minute sliding TTL.
+
+### 4. Plant disease flow
+
+```mermaid
+flowchart LR
+    S1("1 · Capture &amp; normalise<br/>camera or file upload<br/>JPG · PNG · WebP ≤ 5 MB<br/>Sharp: strip metadata<br/>≤ 1024 px JPEG q88<br/>leaf.jpg in runtime cache")
+
+    S2("2 · Leaf classification<br/>POST /plant-disease<br/>EfficientNet-B2 (lazy load)<br/>76 classes · 18 crops<br/>top-5 probabilities<br/>bundled guide lookup")
+
+    S3("3 · AI crop care guide<br/>5 sections · EN + Hindi<br/>active-ingredient cards<br/>no brands or doses<br/>rules fallback names<br/>no medicine")
+
+    S4("4 · Save &amp; serve<br/>plant_disease_scans row<br/>photo stays in cache only<br/>30 min TTL · countdown<br/>regenerate guide<br/>delete scan")
+
+    S1 --> S2 --> S3 --> S4
+
+    classDef s1 fill:#f8e6dc,stroke:#a64b2a,color:#6c2c14
+    classDef s2 fill:#e6efe4,stroke:#3f6b4f,color:#1d3c2a
+    classDef s3 fill:#234d36,stroke:#173524,color:#ffffff
+    classDef s4 fill:#e5eef4,stroke:#34596e,color:#17313f
+    class S1 s1
+    class S2 s2
+    class S3 s3
+    class S4 s4
+```
+
+**Figure 4 — Leaf scan to crop care guide.** A leaf photo is normalised, classified by the lazily loaded EfficientNet-B2 model (76 classes across 18 crops), paired with a bundled guide and an AI crop care guide (rules fallback when providers are down), and saved as a scan row. The photo is never stored in PostgreSQL and expires from the runtime cache after 30 minutes.
+
+### 5. Mandi Bhav refresh and saved-day archive
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser · Mandi Bhav
+    participant A as Express API
+    participant P as PostgreSQL
+    participant G as data.gov.in
+
+    B->>A: GET /api/mandi/overview<br/>?state=&date=
+    A->>A: auth · limiter<br/>budget · Zod
+    A->>P: read meta<br/>+ saved day rows
+    alt saved past day is fresh
+        P-->>A: day snapshot
+        A-->>B: dated overview<br/>no upstream wait
+    else latest board or missing snapshot
+        A->>A: single-flight refresh<br/>wait ≤ 1.5 s
+        loop pages 1..N · limit 1000 · max 40
+            A->>G: fetch page<br/>api-key + offset
+            G-->>A: records<br/>DD/MM/YYYY prices
+        end
+        A->>A: aggregate state + All India<br/>anchor = newest date
+        A->>P: upsert day:<anchor><br/>+ meta
+        A-->>B: overview snapshot
+    end
+    A-->>B: no-store JSON<br/>items · availableDates
+    Note over A,G: key redacted · 60 s cooldown after failure<br/>429: Retry-After ≤ 1 h · stale snapshot notice
+```
+
+**Figure 5 — Mandi Bhav refresh and saved-day archive.** Fresh saved past days are served from PostgreSQL with no upstream call. The latest board — or a day whose snapshot is missing — joins a single-flight paginated refresh of the data.gov.in resource (1,000 records per page, up to 40 pages / 40,000 records) and waits at most ~1.5 s; if the refresh is still running, the page polls every 3 s. The result is aggregated per state and All India, anchored to the feed's newest date and upserted beside the 6-hour meta. Failures cool down for 60 s, HTTP 429 honours `Retry-After` up to 1 hour, stale saved snapshots are served with a notice, and the API key is redacted from logs and errors. Setup and error states are documented in [docs/features/mandi-bhav.md](docs/features/mandi-bhav.md).
+
+### 6. PostgreSQL data model
+
+```mermaid
+flowchart TB
+    subgraph Owned["User-owned data"]
+        Users[("users<br/>id PK · email UK<br/>google_sub UK<br/>password_hash · full_name<br/>preferred_language<br/>farm_context JSONB")]
+        Analyses[("analyses<br/>id PK · user_id FK<br/>status · health_score<br/>soil_result JSONB<br/>crop_result JSONB<br/>fertilizer_result JSONB")]
+        Scans[("plant_disease_scans<br/>id PK · user_id FK<br/>label · confidence<br/>explanation JSONB")]
+        Weather[("weather_daily_history<br/>id PK · user_id FK<br/>location_key<br/>observed_date<br/>min / max temperature")]
+        Users -->|"1 : N · cascade"| Analyses
+        Users -->|"1 : N · cascade"| Scans
+        Users -->|"1 : N · cascade"| Weather
+    end
+
+    subgraph Shared["Shared infrastructure"]
+        Sessions[("user_sessions<br/>sid PK · sess JSON · expire")]
+        Mandi[("mandi_price_cache<br/>cache_key PK<br/>payload JSONB<br/>fetched_at · expires_at")]
+        Usage[("usage_counters<br/>bucket + day PK · count")]
+    end
+
+    Analyses ~~~ Sessions
+    Scans ~~~ Mandi
+    Weather ~~~ Usage
+
+    classDef storage fill:#e5eef4,stroke:#34596e,color:#17313f
+    classDef cache fill:#fffdf8,stroke:#9a6219,color:#5f3b0d
+    classDef counter fill:#f7ebd4,stroke:#9a6219,color:#5f3b0d
+    class Users,Analyses,Scans,Weather,Sessions storage
+    class Mandi cache
+    class Usage counter
+    style Mandi stroke-dasharray: 5 4
+    style Owned fill:#f4f7fa,stroke:#b9cbd8,color:#213d4c
+    style Shared fill:#f9f3e6,stroke:#dcc8a1,color:#6f4510
+    linkStyle 0,1,2 stroke:#5d6f62,stroke-width:1.5px
+```
+
+**Figure 6 — PostgreSQL data model (key columns).** Seven tables: `users` plus three user-scoped tables with cascading foreign keys (`analyses`, `plant_disease_scans`, `weather_daily_history`), and three shared infrastructure tables (`user_sessions`, `mandi_price_cache`, `usage_counters`). See [docs/DATABASE.md](docs/DATABASE.md) for full columns, indexes and the least-privilege role.
+
+### 7. Build, deploy and runtime
+
+```mermaid
+flowchart LR
+    S1("1 · Source &amp; CI<br/>GitHub main<br/>Actions: lint · i18n<br/>Vite build · npm audit<br/>pytest · 28 tests")
+
+    S2("2 · Dockerfile image<br/>Stage 1 · Vite build<br/>Stage 2 · prod npm deps<br/>Stage 3 · Python 3.13<br/>Node 22 binary + venv<br/>CPU PyTorch · models<br/>non-root · port 80")
+
+    S3("3 · Vercel Container<br/>manual deploy --prod<br/>region dub1<br/>Node API + sidecar<br/>1 vCPU / 2 GB · 300 s cap<br/>scale to zero after 5 min<br/>cold start ~15–20 s")
+
+    S4("4 · Data &amp; config<br/>Supabase pooler :6543<br/>TLS + CA · cropveda_app<br/>/tmp/cropveda-cache<br/>per-instance artifacts<br/>env vars + secrets")
+
+    S1 --> S2 --> S3 --> S4
+
+    classDef s1 fill:#e5eef4,stroke:#34596e,color:#17313f
+    classDef s2 fill:#f8e6dc,stroke:#a64b2a,color:#6c2c14
+    classDef s3 fill:#234d36,stroke:#173524,color:#ffffff
+    classDef s4 fill:#f7ebd4,stroke:#9a6219,color:#5f3b0d
+    class S1 s1
+    class S2 s2
+    class S3 s3
+    class S4 s4
+```
+
+**Figure 7 — Build, deploy and runtime.** GitHub Actions runs lint, i18n check, frontend build, production dependency audit, pytest (28 tests), and tracked-env and model-manifest checks. Production deployment is manual (`npx --yes vercel@latest deploy --prod --force`): Vercel builds the three-stage Dockerfile and runs it as one container in `dub1` (1 vCPU, 2 GB, 300 s request cap, scale to zero after 5 minutes idle, ~15–20 s cold start). Secrets and database settings are injected at runtime; runtime artifacts stay in `/tmp/cropveda-cache` per instance. Environment variables, limits and verification notes are in [docs/features/deployment.md](docs/features/deployment.md).
+
 ## Documentation map
 
 | Document | What it covers |

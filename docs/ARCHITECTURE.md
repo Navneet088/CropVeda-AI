@@ -2,6 +2,8 @@
 
 ## Overview
 
+For a visual overview — system context, request pipeline, analysis and plant-disease flows, Mandi Bhav caching, the data model and deployment — see the [Architecture section of the README](../README.md#architecture).
+
 CropVeda AI v2 has three processes in development and production-local mode:
 
 1. **Node.js / Express API** (`server/`) on `127.0.0.1:4000` — authentication, sessions, validation, ownership checks, analysis and plant-scan persistence, weather overview and farm advisories (Google Weather API, server-side key), daily weather log, Mandi Bhav prices (data.gov.in daily feed, server-side key, PostgreSQL snapshot cache), AI explanations, runtime artifact cache, and serving the built React frontend (`web/dist/`).

@@ -2,6 +2,20 @@
 
 Newest first.
 
+## 2027-01-01 — README visual architecture diagrams
+
+`README.md` now carries an `## Architecture` section between **Tech stack** and **Documentation map**, with seven captioned Mermaid diagrams for the system context, request and security pipeline, soil → crop → fertilizer → report/voice flow, plant disease flow, Mandi Bhav refresh and saved-day archive, PostgreSQL data model and build/deploy/runtime pipeline. `docs/ARCHITECTURE.md` links to it for a quick visual overview.
+
+### Added
+
+- **README diagrams:** seven `mermaid` fenced blocks (`flowchart`/`sequenceDiagram`) using `classDef`/`style` boxes in the app's parchment, forest, slate, terracotta and amber palette; GitHub renders them natively, so there are no new binary assets, CDN calls or build dependencies.
+- **Cross-links:** `docs/ARCHITECTURE.md` Overview links to [`README.md#architecture`](README.md#architecture); the new `README.md` section links to `docs/ARCHITECTURE.md`, `docs/DATABASE.md`, `docs/features/mandi-bhav.md` and `docs/features/deployment.md` for details.
+
+### Verified
+
+- Extracted all seven Mermaid blocks from `README.md` and rendered them with local Mermaid 11.12.2: 7/7 rendered with no errors (natural widths 760–1042 px, readable at GitHub's README width; key diagrams also previewed in dark theme). `git diff --check` is clean.
+- Docs-only change: no app code, config or dependencies changed; automated tests were not rerun and no Vercel redeploy is needed (production still serves app commit `7dea97a`).
+
 ## 2027-01-01 — Mandi Bhav moved to data.gov.in (25 anaaj, saved-day calendar)
 
 Mandi Bhav now reads the **data.gov.in** "Current Daily Price of Various Commodities from Various Markets (Mandi)" resource (`9ef84268-d588-465a-a308-a864a43d0070`, Agmarknet / Ministry of Agriculture and Farmers Welfare) keyed by `DATA_GOV_API_KEY` instead of CEDA, expands the catalog to all 25 anaaj present in that feed, and rewrites the date calendar around saved daily snapshots. This supersedes the CEDA-based date-calendar entry below. Details: [`docs/features/mandi-bhav.md`](docs/features/mandi-bhav.md).
